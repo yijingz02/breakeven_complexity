@@ -47,41 +47,38 @@ def get_dataset(dataset, **kwargs):
     if "fluids" in dataset:
         if (
             "fluids.MultiObstacleIncompressibleMultiframe" in dataset
-            or (
-                "fluids.MultiObstacleIncompressibleMultiFrame" in dataset
-                and kwargs.get("single_frame_initialization", False)
-            )
+            or "fluids.MultiObstacleIncompressibleMultiFrame" in dataset
         ):
             from .fluids.multi_obstacle import MultiObstacleIncompressibleMultiframe as dset
-            default_time_settings = {"max_num_time_steps": 21, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 20, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.MultiObstacleIncompressible" in dataset:
             from .fluids.multi_obstacle import MultiObstacleIncompressible as dset
-            default_time_settings = {"max_num_time_steps": 21, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 20, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.NavierStokesMultiFileMultiFrame" in dataset:
             from .fluids.navier_stokes import NavierStokesMultiFileMultiFrame as dset
-            default_time_settings = {"max_num_time_steps": 10, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 9, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.MultiObstacleVorticityMultiFrame" in dataset:
             from .fluids.multi_obstacle import MultiObstacleVorticityMultiFrame as dset
-            default_time_settings = {"max_num_time_steps": 21, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 20, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.KuramotoSivashinskyMultiFileMultiFrame" in dataset:
             from .fluids.kuramoto_sivashinsky import KuramotoSivashinskyMultiFileMultiFrame as dset
-            default_time_settings = {"max_num_time_steps": 50, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 49, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.NavierStokesMultiFile" in dataset:
             from .fluids.navier_stokes import NavierStokesMultiFile as dset
-            default_time_settings = {"max_num_time_steps": 10, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 9, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.MultiObstacleVorticity" in dataset:
             from .fluids.multi_obstacle import MultiObstacleVorticity as dset
-            default_time_settings = {"max_num_time_steps": 21, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 20, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         elif "fluids.KuramotoSivashinskyMultiFile" in dataset:
             from .fluids.kuramoto_sivashinsky import KuramotoSivashinskyMultiFile as dset
-            default_time_settings = {"max_num_time_steps": 50, "time_step_size": 1}
+            default_time_settings = {"max_num_time_steps": 49, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
         else:
             if "fluids.incompressible" in dataset:
@@ -197,9 +194,9 @@ def get_dataset(dataset, **kwargs):
             from .reaction_diffusion.allen_cahn import AllenCahn as dset
         elif "reaction_diffusion.GrayScottMultiFile" in dataset:
             if "out" in dataset:
-                default_time_settings = {"max_num_time_steps": 200, "time_step_size": 1}
+                default_time_settings = {"max_num_time_steps": 199, "time_step_size": 1}
             else:
-                default_time_settings = {"max_num_time_steps": 200, "time_step_size": 1}
+                default_time_settings = {"max_num_time_steps": 199, "time_step_size": 1}
             kwargs = {**default_time_settings, **kwargs}
             from .reaction_diffusion.gray_scott import GrayScottMultiFile as dset
     else:
@@ -381,6 +378,71 @@ class BaseTimeDataset(BaseDataset, ABC):
             t2 = self.time_step_size * (_idx + 1) + self.fix_input_to_time_step
             t = t2 - t1
         return i, t, t1, t2
+
+    def configure_direct_time_pairs(
+        self,
+        *,
+        num_trajectories: int,
+        max_time_index: int,
+        min_input_time_index: int = 0,
+        rollout_pair=None,
+    ) -> None:
+        """Configure direct ``state(t1), dt -> state(t2)`` sample indexing.
+
+        ``t1`` is the current state for single-frame datasets and the final
+        frame of the conditioning window for multi-frame datasets.  The custom
+        multi-file datasets retain their shard mapping while sharing the same
+        transition semantics as POSEIDON's built-in time datasets.
+        """
+        max_time_index = int(max_time_index)
+        min_input_time_index = int(min_input_time_index)
+        if max_time_index < min_input_time_index:
+            raise ValueError(
+                "No valid time transitions: "
+                f"min_input_time_index={min_input_time_index}, "
+                f"max_time_index={max_time_index}."
+            )
+
+        if rollout_pair is not None:
+            candidate_pairs = [tuple(map(int, rollout_pair))]
+        elif self.fix_input_to_time_step is None:
+            candidate_pairs = self.time_indices
+        else:
+            candidate_pairs = [
+                (
+                    int(self.fix_input_to_time_step),
+                    int(self.fix_input_to_time_step)
+                    + self.time_step_size * (step + 1),
+                )
+                for step in range(self.max_num_time_steps)
+            ]
+
+        self.direct_time_pairs = [
+            (int(t1), int(t2))
+            for t1, t2 in candidate_pairs
+            if min_input_time_index <= int(t1) <= int(t2) <= max_time_index
+        ]
+        if not self.direct_time_pairs:
+            raise ValueError(
+                "The requested time settings produce no valid direct "
+                f"transitions inside [0, {max_time_index}]."
+            )
+
+        self.samples_per_traj = len(self.direct_time_pairs)
+        self._len = int(num_trajectories) * self.samples_per_traj
+
+    def direct_time_pair(self, idx: int):
+        """Return ``(trajectory_id, input_time, target_time)`` for ``idx``."""
+        traj_id, pair_idx = divmod(int(idx), self.samples_per_traj)
+        t1, t2 = self.direct_time_pairs[pair_idx]
+        return traj_id, t1, t2
+
+    def normalize_time_delta(self, t1: int, t2: int) -> float:
+        """Normalize a lead time using the dataset's fixed temporal scale."""
+        scale = float(self.constants["time"])
+        if scale <= 0:
+            raise ValueError(f"constants['time'] must be positive, got {scale}.")
+        return float(t2 - t1) / scale
 
     def post_init(self) -> None:
         """

@@ -81,7 +81,7 @@ class MultiObstacleVorticity(BaseTimeDataset):
         self.constants = {
             "mean": torch.tensor([4.5171726e-05], dtype=torch.float32),
             "std": torch.tensor([0.52408644], dtype=torch.float32),
-            "time": 1.0,
+            "time": 20.0,
         }
 
         # init sizing/length based on first load
@@ -104,6 +104,10 @@ class MultiObstacleVorticity(BaseTimeDataset):
         self._len = self._num_traj_total * self.samples_per_traj
 
         self.post_init()
+        self.configure_direct_time_pairs(
+            num_trajectories=self._num_traj_total,
+            max_time_index=self.frames - 1,
+        )
 
     def _filepath(self, file_idx: int):
         u_pth = f"{self.data_path}/{self.file_prefix}vorticity_{self.file_indices[file_idx]}.npy"
@@ -156,9 +160,7 @@ class MultiObstacleVorticity(BaseTimeDataset):
         return self._len
 
     def __getitem__(self, idx: int):
-        traj_id = idx // self.samples_per_traj
-        t1 = idx % self.samples_per_traj
-        t2 = t1 + self.T_len
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
         # map traj_id to (file_idx, local_idx) within the *used* trajectory budget
         global_traj = int(traj_id % self._num_traj_total)
@@ -190,7 +192,7 @@ class MultiObstacleVorticity(BaseTimeDataset):
         return {
             "pixel_values": inputs,
             "labels": labels,
-            "time": float(self.T_len) * float(self.constants["time"]),
+            "time": self.normalize_time_delta(t1, t2),
             "pixel_mask": self.pixel_mask,  # (1,H,W) all False
         }
 
@@ -266,7 +268,7 @@ class MultiObstacleVorticityMultiFrame(BaseTimeDataset):
         self.constants = {
             "mean": torch.tensor([4.5171726e-05], dtype=torch.float32),
             "std": torch.tensor([0.52408644], dtype=torch.float32),
-            "time": 5.0,
+            "time": 20.0,
         }
 
         # init sizing/length based on first load
@@ -288,6 +290,18 @@ class MultiObstacleVorticityMultiFrame(BaseTimeDataset):
         self._len = self._num_traj_total * self.samples_per_traj
 
         self.post_init()
+        rollout_pair = None
+        if self.initialization_only:
+            anchor = 0 if self.single_frame_initialization else self.history - 1
+            rollout_pair = (anchor, anchor + self.T_len)
+        self.configure_direct_time_pairs(
+            num_trajectories=self._num_traj_total,
+            max_time_index=self.frames - 1,
+            min_input_time_index=(
+                0 if self.single_frame_initialization else self.history - 1
+            ),
+            rollout_pair=rollout_pair,
+        )
 
     def _filepath(self, file_idx: int):
         u_pth = f"{self.data_path}/{self.file_prefix}vorticity_{self.file_indices[file_idx]}.npy"
@@ -340,8 +354,7 @@ class MultiObstacleVorticityMultiFrame(BaseTimeDataset):
         return self._len
 
     def __getitem__(self, idx: int):
-        traj_id = idx // self.samples_per_traj
-        t0 = idx % self.samples_per_traj
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
         global_traj = int(traj_id % self._num_traj_total)
         file_idx = global_traj // self._traj_per_file
@@ -353,14 +366,12 @@ class MultiObstacleVorticityMultiFrame(BaseTimeDataset):
 
         # history window: (history,H,W)
         if self.single_frame_initialization:
-            indices = [max(0, t0 - self.history + 1 + i) for i in range(self.history)]
+            indices = [max(0, t1 - self.history + 1 + i) for i in range(self.history)]
             u_hist = traj_u[indices]
-            t_target = int(t0 + self.T_len)
         else:
-            u_hist = traj_u[int(t0): int(t0 + self.history)]
-            # target at last history + T_len
-            t_target = int(t0 + self.history - 1 + self.T_len)
-        u_tgt = traj_u[t_target]          # (H,W)
+            history_start = t1 - self.history + 1
+            u_hist = traj_u[history_start : t1 + 1]
+        u_tgt = traj_u[t2]                # (H,W)
 
         inputs = u_hist                   # (history,H,W)
         labels = u_tgt.unsqueeze(0)       # (1,H,W)
@@ -379,7 +390,7 @@ class MultiObstacleVorticityMultiFrame(BaseTimeDataset):
         return {
             "pixel_values": inputs,
             "labels": labels,
-            "time": 5.0,
+            "time": self.normalize_time_delta(t1, t2),
             "pixel_mask": self.pixel_mask,  # (1,H,W) all False
         }
 
@@ -449,12 +460,16 @@ class MultiObstacleIncompressible(BaseTimeDataset):
         self.constants = {
             "mean": torch.tensor([0.9619638919830322, -7.730342986178584e-06, -0.39420366287231445], dtype=torch.float32).view(3, 1, 1),
             "std":  torch.tensor([0.6491641402244568, 0.5268091559410095, 1.060120940208435], dtype=torch.float32).view(3, 1, 1),
-            "time": 1.0,
+            "time": 20.0,
         }
 
         self.pixel_mask = torch.tensor([False, False, False])
 
         self.post_init()
+        self.configure_direct_time_pairs(
+            num_trajectories=self._num_traj_total,
+            max_time_index=self.frames - 1,
+        )
 
     # ---------- indexing / mapping ----------
     def _build_index(self):
@@ -569,9 +584,7 @@ class MultiObstacleIncompressible(BaseTimeDataset):
             return tensor_4d[local_idx, :, :, t]
 
     def __getitem__(self, idx: int):
-        traj_id = idx // self.samples_per_traj
-        t1      = idx %  self.samples_per_traj
-        t2      = t1 + self.T_len
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
         file_idx, local_idx = self._traj_to_file_local(int(traj_id))
         self._load_file(file_idx)
@@ -603,7 +616,7 @@ class MultiObstacleIncompressible(BaseTimeDataset):
 
         labels = y_phys  # predict only (vx, vy, p)
 
-        time = 1.0
+        time = self.normalize_time_delta(t1, t2)
 
         return {
             "pixel_values": inputs,
@@ -719,13 +732,25 @@ class MultiObstacleIncompressibleMultiframe(BaseTimeDataset):
                 [0.6491641402244568, 0.5268091559410095, 1.060120940208435],
                 dtype=torch.float32
             ).view(3, 1, 1),
-            "time": 1.0,
+            "time": 20.0,
         }
 
         # IMPORTANT: pixel_mask must be (C,H,W) so collation yields (B,C,H,W)
         self.pixel_mask = torch.zeros((self.output_dim, self.resolution, self.resolution), dtype=torch.bool)
 
         self.post_init()
+        rollout_pair = None
+        if self.initialization_only:
+            anchor = 0 if self.single_frame_initialization else self.history - 1
+            rollout_pair = (anchor, anchor + self.T_len)
+        self.configure_direct_time_pairs(
+            num_trajectories=self._num_traj_total,
+            max_time_index=self.frames - 1,
+            min_input_time_index=(
+                0 if self.single_frame_initialization else self.history - 1
+            ),
+            rollout_pair=rollout_pair,
+        )
 
     # ---------- indexing / mapping ----------
     def _build_index(self):
@@ -840,8 +865,7 @@ class MultiObstacleIncompressibleMultiframe(BaseTimeDataset):
             return tensor_4d[local_idx, :, :, t]
 
     def __getitem__(self, idx: int):
-        traj_id = idx // self.samples_per_traj
-        t0      = idx %  self.samples_per_traj  # start time of the history window
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
         file_idx, local_idx = self._traj_to_file_local(int(traj_id))
         self._load_file(file_idx)
@@ -850,9 +874,9 @@ class MultiObstacleIncompressibleMultiframe(BaseTimeDataset):
         x_list = []
         for k in range(self.history):
             t = (
-                max(0, t0 - self.history + 1 + k)
+                max(0, t1 - self.history + 1 + k)
                 if self.single_frame_initialization
-                else t0 + k
+                else t1 - self.history + 1 + k
             )
             vx = self._get_frame(self._vx, local_idx, t)
             vy = self._get_frame(self._vy, local_idx, t)
@@ -861,12 +885,9 @@ class MultiObstacleIncompressibleMultiframe(BaseTimeDataset):
 
         x_phys = torch.cat(x_list, dim=0)
 
-        t_last = t0 if self.single_frame_initialization else t0 + self.history - 1
-        t_target = t_last + self.T_len
-
-        vx_out = self._get_frame(self._vx, local_idx, t_target)
-        vy_out = self._get_frame(self._vy, local_idx, t_target)
-        p_out  = self._get_frame(self._p,  local_idx, t_target)
+        vx_out = self._get_frame(self._vx, local_idx, t2)
+        vy_out = self._get_frame(self._vy, local_idx, t2)
+        p_out = self._get_frame(self._p, local_idx, t2)
         y_phys = torch.stack([vx_out, vy_out, p_out], dim=0)  # (3,H,W)
 
         mean_hist = self.constants["mean"].repeat(self.history, 1, 1)
@@ -885,7 +906,7 @@ class MultiObstacleIncompressibleMultiframe(BaseTimeDataset):
 
         labels = y_phys  # (3,H,W)
 
-        time = 5.0
+        time = self.normalize_time_delta(t1, t2)
 
         return {
             "pixel_values": inputs,

@@ -48,34 +48,33 @@ class KuramotoSivashinskyMultiFile(BaseTimeDataset):
 
         self.samples_per_traj = self.frames - self.T_len
 
-        self._traj_per_file = self.max_traj_per_file
-
         self._load_file(0)
-
-        total_capacity = self.max_traj_per_file * len(self.file_indices)
-
-        if self.num_trajectories is None:
-            self._len = total_capacity
-        else:
-            self._len = min(self.num_trajectories, total_capacity)
 
         if self.max_traj_per_file is None:
             self.max_traj_per_file = self._N_local
         else:
             self.max_traj_per_file = min(self.max_traj_per_file, self._N_local)
 
+        total_capacity = self.max_traj_per_file * len(self.file_indices)
+        requested_trajectories = (
+            total_capacity if self.num_trajectories is None else self.num_trajectories
+        )
+        self.num_trajectories = min(requested_trajectories, total_capacity)
         self._traj_per_file = self.max_traj_per_file
-        self._len = self._traj_per_file * len(self.file_indices)
 
         self.pixel_mask = torch.tensor([False])
         
         self.constants = {
             "mean": torch.tensor([0.0]),
             "std": torch.tensor([1.0]),
-            "time": 1.0,
+            "time": float(self.frames - 1),
         }
 
         self.post_init()
+        self.configure_direct_time_pairs(
+            num_trajectories=self.num_trajectories,
+            max_time_index=self.frames - 1,
+        )
 
     def _filepath(self, file_idx):
         u_pth = f"{self.data_path}/{self.file_prefix}{self.file_indices[file_idx]}_u.npy"
@@ -128,12 +127,10 @@ class KuramotoSivashinskyMultiFile(BaseTimeDataset):
         return self._len
 
     def __getitem__(self, idx):
-        traj_id = idx // self.samples_per_traj
-        t1      = idx %  self.samples_per_traj
-        t2      = t1 + self.T_len
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
-        file_idx  = (traj_id % self.num_trajectories) // self.max_traj_per_file
-        local_idx = (traj_id % self.num_trajectories) %  self.max_traj_per_file
+        file_idx = traj_id // self.max_traj_per_file
+        local_idx = traj_id % self.max_traj_per_file
 
         self._load_file(file_idx)
 
@@ -148,7 +145,7 @@ class KuramotoSivashinskyMultiFile(BaseTimeDataset):
         inputs = (inputs - self.constants["mean"][:, None, None]) / self.constants["std"][:, None, None]
         labels = (labels - self.constants["mean"][:, None, None]) / self.constants["std"][:, None, None]
 
-        time = 1.0
+        time = self.normalize_time_delta(t1, t2)
 
         return {
             "pixel_values": inputs,
@@ -203,34 +200,34 @@ class KuramotoSivashinskyMultiFileMultiFrame(BaseTimeDataset):
             else self.frames - self.T_len
         )
 
-        self._traj_per_file = self.max_traj_per_file
-
         self._load_file(0)
-
-        total_capacity = self.max_traj_per_file * len(self.file_indices)
-
-        if self.num_trajectories is None:
-            self._len = total_capacity
-        else:
-            self._len = min(self.num_trajectories, total_capacity)
 
         if self.max_traj_per_file is None:
             self.max_traj_per_file = self._N_local
         else:
             self.max_traj_per_file = min(self.max_traj_per_file, self._N_local)
 
+        total_capacity = self.max_traj_per_file * len(self.file_indices)
+        requested_trajectories = (
+            total_capacity if self.num_trajectories is None else self.num_trajectories
+        )
+        self.num_trajectories = min(requested_trajectories, total_capacity)
         self._traj_per_file = self.max_traj_per_file
-        self._len = self._traj_per_file * len(self.file_indices)
 
         self.pixel_mask = torch.tensor([False])
         
         self.constants = {
             "mean": torch.tensor([0.0]),
             "std": torch.tensor([1.0]),
-            "time": 1.0,
+            "time": float(self.frames - 1),
         }
 
         self.post_init()
+        self.configure_direct_time_pairs(
+            num_trajectories=self.num_trajectories,
+            max_time_index=self.frames - 1,
+            min_input_time_index=(0 if self.single_frame_initialization else self.history - 1),
+        )
 
     def _filepath(self, file_idx):
         u_pth = f"{self.data_path}/{self.file_prefix}{self.file_indices[file_idx]}_u.npy"
@@ -283,12 +280,10 @@ class KuramotoSivashinskyMultiFileMultiFrame(BaseTimeDataset):
         return self._len
 
     def __getitem__(self, idx):
-        traj_id = idx // self.samples_per_traj
-        t1      = idx %  self.samples_per_traj
-        t2      = t1 + (1 if self.single_frame_initialization else self.T_len)
+        traj_id, t1, t2 = self.direct_time_pair(idx)
 
-        file_idx  = (traj_id % self.num_trajectories) // self.max_traj_per_file
-        local_idx = (traj_id % self.num_trajectories) %  self.max_traj_per_file
+        file_idx = traj_id // self.max_traj_per_file
+        local_idx = traj_id % self.max_traj_per_file
 
         self._load_file(file_idx)
 
@@ -298,7 +293,8 @@ class KuramotoSivashinskyMultiFileMultiFrame(BaseTimeDataset):
             indices = [max(0, t1 - self.history + 1 + i) for i in range(self.history)]
             u_in = traj_u[:, :, indices]
         else:
-            u_in = traj_u[:, :, t1:t2]
+            history_start = t1 - self.history + 1
+            u_in = traj_u[:, :, history_start : t1 + 1]
         u_out = traj_u[:, :, t2]
         
         inputs = u_in.unsqueeze(0)
@@ -308,7 +304,7 @@ class KuramotoSivashinskyMultiFileMultiFrame(BaseTimeDataset):
         labels = (labels - self.constants["mean"][:, None, None]) / self.constants["std"][:, None, None]
 
         inputs = inputs.permute(0, 3, 1, 2).reshape(self.input_dim, self.resolution, self.resolution)
-        time = 1.0
+        time = self.normalize_time_delta(t1, t2)
 
         return {
             "pixel_values": inputs,

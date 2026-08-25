@@ -253,7 +253,27 @@ def get_test_set(
         dataset_kwargs: dict
             Additional arguments for dataset as in scOT.problems.base.get_dataset.
     """
+    dataset_kwargs = dict(dataset_kwargs)
+    if any(
+        name in dataset
+        for name in (
+            "KuramotoSivashinskyMultiFile",
+            "NavierStokesMultiFile",
+            "GrayScottMultiFile",
+            "MultiObstacleVorticity",
+            "MultiObstacleIncompressible",
+        )
+    ):
+        dataset_kwargs.setdefault("file_count", 1)
+        dataset_kwargs.setdefault("file_prefix", "data_")
+        dataset_kwargs.setdefault("max_traj_per_file", None)
+        dataset_kwargs.setdefault("N_val", 1)
+
     if initial_time is not None and final_time is not None:
+        if final_time < initial_time:
+            raise ValueError(
+                f"final_time ({final_time}) must be >= initial_time ({initial_time})."
+            )
         dataset_kwargs = {
             **dataset_kwargs,
             "fix_input_to_time_step": initial_time,

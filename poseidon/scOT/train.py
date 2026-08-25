@@ -1387,7 +1387,49 @@ if __name__ == "__main__":
         if params.move_data is not None:
             test_set_kwargs["move_to_local_scratch"] = params.move_data
             out_test_set_kwargs["move_to_local_scratch"] = params.move_data
-        if time_involved:
+        custom_direct_time_dataset = any(
+            name in config["dataset"]
+            for name in (
+                "KuramotoSivashinskyMultiFile",
+                "NavierStokesMultiFile",
+                "GrayScottMultiFile",
+                "MultiObstacleVorticity",
+                "MultiObstacleIncompressible",
+            )
+        )
+        if time_involved and custom_direct_time_dataset:
+            single_frame_initialization = bool(
+                config.get("single_frame_initialization", False)
+            )
+            if "KuramotoSivashinsky" in config["dataset"]:
+                final_time_index = 49
+                history = 5 if "MultiFrame" in config["dataset"] else 1
+            elif "NavierStokes" in config["dataset"]:
+                final_time_index = 9
+                history = 5 if "MultiFrame" in config["dataset"] else 1
+            elif "GrayScott" in config["dataset"]:
+                final_time_index = 199
+                history = 10
+            else:
+                is_multiframe = (
+                    "MultiFrame" in config["dataset"]
+                    or "Multiframe" in config["dataset"]
+                )
+                final_time_index = 20 if is_multiframe else 9
+                history = 5 if is_multiframe else 1
+
+            input_time_index = (
+                0 if single_frame_initialization else history - 1
+            )
+            direct_horizon = final_time_index - input_time_index
+            test_set_kwargs = {
+                **test_set_kwargs,
+                "max_num_time_steps": 1,
+                "time_step_size": direct_horizon,
+                "fix_input_to_time_step": input_time_index,
+            }
+            out_test_set_kwargs = dict(test_set_kwargs)
+        elif time_involved:
             test_set_kwargs = {
                 **test_set_kwargs,
                 "max_num_time_steps": 1,
@@ -1479,9 +1521,7 @@ if __name__ == "__main__":
                 "single_frame_initialization": bool(
                     config.get("single_frame_initialization", False)
                 ),
-                "initialization_only": bool(
-                    config.get("single_frame_initialization", False)
-                ),
+                "initialization_only": True,
             }
             if params.move_data is not None:
                 long_rollout_set_kwargs["move_to_local_scratch"] = params.move_data
