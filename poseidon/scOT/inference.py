@@ -385,7 +385,7 @@ if __name__ == "__main__":
         "--batch_size",
         type=int,
         default=64,
-        help="Batch size for evaluation.",
+        help="Evaluation batch size per device. For inference, use the largest batch size that fits in device memory.",
     )
     parser.add_argument(
         "--full_data",

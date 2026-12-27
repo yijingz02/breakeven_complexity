@@ -5,7 +5,7 @@ wandb_data_name: breakflow
 module_parameters:
   _target_: walrus.data.MixedWellDataModule
   batch_size: 16
-  inference_batch_size: 16
+  inference_batch_size: 16  # For inference, use the largest batch size that fits in device memory.
   single_frame_initialization: false
   n_steps_input: 10
   n_steps_output: 1

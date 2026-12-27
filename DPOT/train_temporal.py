@@ -69,7 +69,8 @@ parser.add_argument('--out_layer_dim', type=int, default=32)
 
 parser.add_argument('--batch_size', type=int, default=None)
 parser.add_argument('--inference_batch_size', type=int, default=None,
-                    help='Batch size used by validation and test dataloaders')
+                    help='Validation and test batch size. Defaults to the training batch size. '
+                         'For inference, use the largest batch size that fits in device memory.')
 parser.add_argument('--epochs', type=int, default=500)
 parser.add_argument('--lr', type=float, default=None)
 parser.add_argument('--weight_decay', type=float, default=1e-4)

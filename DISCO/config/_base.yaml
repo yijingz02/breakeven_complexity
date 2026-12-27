@@ -15,7 +15,8 @@ entity: ''  # TODO: choose your own username
 # training settings
 pretrained: False
 batch_size: 8
-inference_batch_size: null  # null -> falls back to batch_size; set to override val/test batch size
+# For inference, use the largest batch size that fits in device memory.
+inference_batch_size: null  # Use batch_size for validation and testing if unset.
 max_epochs: 300
 epoch_size: 2000 # Artificial epoch size
 optimizer: 'adan' # adam, adan, whatever else i end up adding - adan did better on HP sweep

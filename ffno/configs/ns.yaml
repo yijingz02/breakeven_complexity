@@ -12,7 +12,7 @@ modes: 16
 width: 64
 n_layers: 24
 batch_size: 100
-inference_batch_size: 100
+inference_batch_size: 100  # For inference, use the largest batch size that fits in device memory.
 single_frame_initialization: false
 data_path: ../generated_large_g256_fp32/
 save: output_ns

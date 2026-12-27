@@ -7,6 +7,7 @@ SAVE_PATH="."
 
 ndatas=(1000)
 BUDGET=1e3
+# For inference, set data.module_parameters.inference_batch_size to the largest batch size that fits in device memory.
 for NDATA in "${ndatas[@]}"; do
   python train.py \
     distribution=local model=isotropic_model name=Walrus_ft_example trainer=globalnorm trainer.grad_acc_steps=1 server=gpuxl \

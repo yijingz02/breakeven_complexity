@@ -33,6 +33,7 @@ FINETUNE_FROM="${POSEIDON_FINETUNE_FROM:-camlab-ethz/Poseidon-T}"
 
 BUDGET=1e5
 ndatas=(555 550 544 533 511 466)
+# For inference, set --inference_batch_size to the largest batch size that fits in device memory.
 for ndata in "${ndatas[@]}"; do
     accelerate launch scOT/train.py \
         --config configs/multi_obstacle.yaml \

@@ -32,7 +32,7 @@ num_epochs:
   value: 10000000000
 batch_size:
   value: 300
-inference_batch_size:
+inference_batch_size:  # For inference, use the largest batch size that fits in device memory.
   value: 300
 single_frame_initialization:
   value: false

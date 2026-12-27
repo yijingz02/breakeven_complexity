@@ -30,7 +30,7 @@ pretrained: False
 max_epochs: 10000
 epoch_size: 100000
 batch_size: 16
-inference_batch_size: 16
+inference_batch_size: 16  # For inference, use the largest batch size that fits in device memory.
 n_past: 5             # Input timesteps
 n_future: 1            # Output timesteps to predict
 accum_grad: 5

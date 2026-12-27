@@ -70,7 +70,8 @@ parser.add_argument('--mlp_ratio',type=int, default=1)
 
 parser.add_argument('--batch_size', type=int, default=4)
 parser.add_argument('--inference_batch_size', type=int, default=4,
-                    help='Batch size used by validation and test dataloaders')
+                    help='Validation and test batch size. Defaults to %(default)s. '
+                         'For inference, use the largest batch size that fits in device memory.')
 parser.add_argument('--epochs', type=int, default=500)
 parser.add_argument('--lr', type=float, default=0.001)
 parser.add_argument('--opt',type=str, default='adam', choices=['adam','lamb'])

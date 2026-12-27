@@ -88,7 +88,7 @@ parser.add_argument(
     "--inference_batch_size",
     type=int,
     default=100,
-    help="Batch size for validation and inference."
+    help="Validation and test batch size. For inference, use the largest batch size that fits in device memory."
 )
 parser.add_argument(
     "--reduced_resolution",

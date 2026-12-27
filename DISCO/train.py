@@ -1532,7 +1532,8 @@ if __name__ == '__main__':
     parser.add_argument("--time_budget", type=float, default=None, help='Time budget in seconds (placeholder for future use)')
     parser.add_argument("--ntrain", type=int, default=None, help='Number of training trajectories to use')
     parser.add_argument("--inference_batch_size", type=int, default=None,
-                        help='Override the validation and test batch size from the YAML config')
+                        help='Override the validation and test batch size in the YAML config. '
+                             'For inference, use the largest batch size that fits in device memory.')
     parser.add_argument("--single_frame_initialization", action=argparse.BooleanOptionalAction,
                         default=None, help='Repeat the first frame to initialize temporal history')
     parser.add_argument("--per_data_gen_cost", type=float, default=0.0, help='Per-training-trajectory data generation cost in seconds')

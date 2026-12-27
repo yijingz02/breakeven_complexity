@@ -36,6 +36,7 @@ export PYTHONPATH="$PWD:$PYTHONPATH"
 budgets=(1e3 2e3 4e3 8e3)
 ndatas=(500 1000 2000 4000 8000 16000 20000)
 
+# For inference, set --config.train.inference_batch_size to the largest batch size that fits in device memory.
 for b in "${budgets[@]}"; do
     for ndata in "${ndatas[@]}"; do
         echo "Running with budget: $b seconds, data count: $ndata"

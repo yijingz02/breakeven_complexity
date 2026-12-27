@@ -35,7 +35,7 @@ def get_config() -> ConfigDict:
 # ----------------------------------- BATCH ---------------------------------- #
       # training batch size
       "batch_size": 16,
-      # validation and inference batch size
+      # Validation and test batch size. For inference, use the largest batch size that fits in device memory.
       "inference_batch_size": 16,
       # vectorization
       "vmap_batch": 1,

@@ -35,6 +35,7 @@ export PYTHONPATH="$PWD:$PYTHONPATH"
 
 ndatas=(275 270 266 250 233 188)
 b=5e4
+# For inference, set --config.train.inference_batch_size to the largest batch size that fits in device memory.
 for ndata in "${ndatas[@]}"; do
     echo "Running with budget: $b seconds, data count: $ndata"
     nsm train --notqdm \

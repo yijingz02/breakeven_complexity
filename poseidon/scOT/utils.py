@@ -123,7 +123,7 @@ def read_cli(parser):
         "--inference_batch_size",
         type=int,
         required=False,
-        help="Batch size for validation and inference.",
+        help="Validation and test batch size per device. For inference, use the largest batch size that fits in device memory.",
     )
     parser.add_argument(
         "--do_inference",

@@ -28,7 +28,8 @@ parser.add_argument("--ndata", type=int, default=1000, help="Training data size.
 parser.add_argument("--data_path", type=str, default="../generated_large_g256_fp32/", help="Path to data.")
 parser.add_argument("--grid", type=int, default=64, help="Grid size (assumed isotropic X, Y, Z).")
 parser.add_argument("--batch_size", type=int, default=2, help="Batch size for training. Keep VERY low for 3D.")
-parser.add_argument("--inference_batch_size", type=int, default=2, help="Batch size for validation and inference.")
+parser.add_argument("--inference_batch_size", type=int, default=2,
+                    help="Validation and test batch size. For inference, use the largest batch size that fits in device memory.")
 parser.add_argument("--reduced_resolution", type=int, default=1, help="Downsample factor for grid size.")
 parser.add_argument("--reduced_resolution_t", type=int, default=1, help="Downsample factor for time step.")
 parser.add_argument("--project_name", type=str, default="ffno_ks_3d", help="Weights & Biases project name.")

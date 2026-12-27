@@ -48,7 +48,8 @@ parser.add_argument("--ndata", type=int, default=1000, help="Training data size.
 parser.add_argument("--ntest", type=int, default=1000, help="Number of test trajectories to evaluate.")
 parser.add_argument("--data_path", type=str, default="../generated_large_g256_fp32/", help="Path to .npy data.")
 parser.add_argument("--batch_size", type=int, default=16, help="Batch size.")
-parser.add_argument("--inference_batch_size", type=int, default=16, help="Batch size for validation and inference.")
+parser.add_argument("--inference_batch_size", type=int, default=16,
+                    help="Validation and test batch size. For inference, use the largest batch size that fits in device memory.")
 parser.add_argument("--reduced_resolution", type=int, default=1, help="Downsample factor for H/W.")
 parser.add_argument("--noise_std", type=float, default=0.01, help="Input Gaussian noise std.")
 
