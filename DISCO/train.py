@@ -1087,6 +1087,7 @@ class Trainer:
                 sample_sum_full = {dset_name: torch.zeros(1, device=self.device, dtype=self.base_dtype) for dset_name in distinct_dsets}
                 sample_sum_step = {dset_name: torch.zeros(1, device=self.device, dtype=self.base_dtype) for dset_name in distinct_dsets}
                 sample_sum_dnrmse = {dset_name: torch.zeros(1, device=self.device, dtype=self.base_dtype) for dset_name in distinct_dsets}
+                sample_max_dnrmse = {name: torch.zeros_like(total) for name, total in sample_sum_dnrmse.items()}
                 sample_counts = {dset_name: torch.zeros(1, device=self.device, dtype=self.base_dtype) for dset_name in distinct_dsets}
                 time_avg_sums = {
                     dset_name: {
@@ -1254,6 +1255,9 @@ class Trainer:
                         sample_sum_full[dset_name] += rollout_rel_per_sample.sum()
                         sample_sum_step[dset_name] += step_rel_per_sample.sum()
                         sample_sum_dnrmse[dset_name] += dnrmse_per_sample.sum()
+                        sample_max_dnrmse[dset_name] = torch.maximum(
+                            sample_max_dnrmse[dset_name], dnrmse_per_sample.max()
+                        )
                         sample_counts[dset_name] += float(metric_tar.shape[0])
                         
                         if physical_batch_scores is not None:
@@ -1287,6 +1291,7 @@ class Trainer:
                     dist.all_reduce(sample_sum_full[dset_name])
                     dist.all_reduce(sample_sum_step[dset_name])
                     dist.all_reduce(sample_sum_dnrmse[dset_name])
+                    dist.all_reduce(sample_max_dnrmse[dset_name], op=dist.ReduceOp.MAX)
                     dist.all_reduce(sample_counts[dset_name])
                 for dset_name in time_avg_sums:
                     for key in time_avg_sums[dset_name]:
@@ -1302,6 +1307,7 @@ class Trainer:
 
             # First aggregate per-dataset metrics using proper sample weighting
             for dset_name in distinct_dsets:
+                logs[f'{dset_name}/test_worst_dnrmse'] = sample_max_dnrmse[dset_name]
                 if sample_counts[dset_name] > 0:
                     logs[f'{dset_name}/test_nrmse_rollout'] = sample_sum_full[dset_name] / sample_counts[dset_name]
                     logs[f'{dset_name}/test_nrmse_step'] = sample_sum_step[dset_name] / sample_counts[dset_name]
@@ -1363,6 +1369,8 @@ class Trainer:
                 if dnrmse_key in logs:
                     logs['test_dnrmse'] += logs[dnrmse_key] / len(distinct_dsets)
             logs['test/dnrmse'] = logs['test_dnrmse']
+            logs['test_worst_dnrmse'] = torch.stack(list(sample_max_dnrmse.values())).max()
+            logs['test/worst_dnrmse'] = logs['test_worst_dnrmse']
 
             if float(total_inference_samples.item()) > 0:
                 logs['time/inference_wallclock_total'] = total_inference_wallclock
@@ -1390,6 +1398,7 @@ class Trainer:
                     logs[key] = float(logs[key].item())
 
         self.single_print('DONE TEST EVALUATION')
+        self.single_print(f"test/dnrmse={logs['test/dnrmse']:.6f}, test/worst_dnrmse={logs['test/worst_dnrmse']:.6f}")
         self.single_print(
             f"Test inference wallclock: total={logs.get('time/inference_wallclock_total', 0.0):.4f}s, "
             f"per_data={logs.get('time/inference_wallclock_per_data', 0.0):.6f}s"

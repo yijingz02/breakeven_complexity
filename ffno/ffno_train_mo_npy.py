@@ -701,6 +701,7 @@ wandb.log({
     "worst_traj_idx": worst_idx,
     "test_step_loss": val_step_loss,
     "test/dnrmse": test_dnrmse,
+    "test/worst_dnrmse": worst_nrmse if dnrmse_count else 0.0,
 })
 
 print(f"val_step_loss: {val_step_loss}")

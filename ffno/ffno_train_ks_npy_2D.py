@@ -636,6 +636,7 @@ model.eval()
 val_step_loss = 0
 full_loss_sum = 0
 dnrmse_sum = 0.0
+worst_dnrmse = 0.0
 dnrmse_count = 0
 worst_loss = -math.inf
 worst_idx  = -1
@@ -672,6 +673,7 @@ with torch.no_grad():
 
         full_loss_sum += float(per_sample.sum().item())
         dnrmse_sum += float(dnrmse_batch.sum().item())
+        worst_dnrmse = max(worst_dnrmse, dnrmse_batch.max().item())
         dnrmse_count += int(dnrmse_batch.shape[0])
 
         batch_worst_loss, batch_worst_j = torch.max(per_sample, dim=0)
@@ -694,9 +696,11 @@ wandb.log({
     "test_step_loss": val_step_loss,
     "test_full_loss": test_full_loss,
     "test/dnrmse": test_dnrmse,
+    "test/worst_dnrmse": worst_dnrmse,
 })
 
 print(f"val_step_loss: {val_step_loss}")
 print(f"test_full_loss: {test_full_loss}")
 print(f"test dNRMSE: {test_dnrmse}")
+print(f"test/worst_dnrmse: {worst_dnrmse}")
 print(f"[TEST] worst trajectory idx = {worst_idx}, worst L2 loss = {worst_loss}")

@@ -268,6 +268,7 @@ for ep in range(args.epochs):
 
         test_l2_full, test_l2_step = 0, 0
         test_dnrmse_sum, test_dnrmse_count = 0.0, 0
+        test_worst_dnrmse = 0.0
         for xx, yy, msk in test_loader:
             loss = 0
             xx = xx.to(device)
@@ -293,6 +294,7 @@ for ep in range(args.epochs):
             dnrmse_batch = dimensionwise_nrmse(pred, yy)
             test_dnrmse_sum += dnrmse_batch.sum().item()
             test_dnrmse_count += int(dnrmse_batch.shape[0])
+            test_worst_dnrmse = max(test_worst_dnrmse, dnrmse_batch.max().item())
 
         test_l2_step_avg, test_l2_full_avg = test_l2_step / ntest / (yy.shape[-2] / args.T_bundle), test_l2_full / ntest
         test_dnrmse = test_dnrmse_sum / max(1, test_dnrmse_count)
@@ -302,6 +304,9 @@ for ep in range(args.epochs):
             writer.add_scalar("test_loss_step_{}".format(args.test_path), test_l2_step_avg, ep)
             writer.add_scalar("test_loss_full_{}".format(args.test_path), test_l2_full_avg, ep)
             writer.add_scalar("test_dnrmse_{}".format(args.test_path), test_dnrmse, ep)
+            writer.add_scalar("test_worst_dnrmse_{}".format(args.test_path), test_worst_dnrmse, ep)
+            writer.add_scalar("test/dnrmse", test_dnrmse, ep)
+            writer.add_scalar("test/worst_dnrmse", test_worst_dnrmse, ep)
 
     if args.use_writer:
         torch.save({'args': args, 'model': model.state_dict(), 'optimizer': optimizer.state_dict()}, model_path)
@@ -310,4 +315,5 @@ for ep in range(args.epochs):
     t2 = t_1 = default_timer()
     lr = optimizer.param_groups[0]['lr']
     print('epoch {}, time {:.5f}, lr {:.2e}, train l2 step {:.5f} train l2 full {:.5f}, test l2 step {} test l2 full {}, test dNRMSE {:.5f}, cls acc {:.5f}, time train avg {:.5f} load avg {:.5f} test {:.5f}'.format(ep, t2 - t1, lr,train_l2_step_avg, train_l2_full_avg,', '.join(['{:.5f}'.format(val) for val in test_l2_steps]),', '.join(['{:.5f}'.format(val) for val in test_l2_fulls]), test_dnrmse, cls_acc, t_train / len(train_loader), t_load / len(train_loader), t_test))
+    print(f"test/worst_dnrmse: {test_worst_dnrmse:.5f}")
 

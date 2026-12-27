@@ -446,6 +446,7 @@ with torch.no_grad():
         global_base += int(batch_dnrmse.shape[0])
 test_dnrmse = dnrmse_sum / max(1, dnrmse_count)
 print(f"test dNRMSE: {test_dnrmse}")
+print(f"test/worst_dnrmse: {worst_nrmse if dnrmse_count else 0.0}")
 print(f"worst nRMSE: {worst_nrmse} (trajectory {worst_traj_idx})")
 
 # final save

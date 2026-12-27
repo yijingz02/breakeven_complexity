@@ -875,7 +875,9 @@ def compute_test_worst_and_log(
     # Global relative L2 (your existing convention)
     lp_loss = LpLoss(size_average=True)
     global_rel_l2 = lp_loss(preds, labels).item()
-    mean_dnrmse = dimensionwise_nrmse(preds, labels).mean().item()
+    dnrmse_per_traj = dimensionwise_nrmse(preds, labels)
+    mean_dnrmse = dnrmse_per_traj.mean().item()
+    worst_dnrmse = dnrmse_per_traj.max().item()
 
     # Per-trajectory mean + worst
     worst_idx, worst_rel_l2, worst_abs_l2, mean_rel_l2 = worst_traj_relative_l2(preds, labels)
@@ -883,7 +885,7 @@ def compute_test_worst_and_log(
     print(f"[{prefix.upper()}] preds shape: {tuple(preds.shape)}")
     print(
         f"[{prefix.upper()}] global_rel_l2={global_rel_l2:.6g} | "
-        f"dnrmse={mean_dnrmse:.6g} | "
+        f"dnrmse={mean_dnrmse:.6g} | worst_dnrmse={worst_dnrmse:.6g} | "
         f"mean_per_traj_rel_l2={mean_rel_l2:.6g} | "
         f"worst_rel_l2={worst_rel_l2:.6g} (idx={worst_idx}) | "
         f"worst_abs_l2_norm={worst_abs_l2:.6g}"
@@ -895,6 +897,7 @@ def compute_test_worst_and_log(
 
     metrics[f"{prefix}/relative_l2_loss"] = global_rel_l2
     metrics[f"{prefix}/dnrmse"] = mean_dnrmse
+    metrics[f"{prefix}/worst_dnrmse"] = worst_dnrmse
     metrics[f"{prefix}/mean_per_traj_relative_l2_loss"] = mean_rel_l2
     metrics[f"{prefix}/worst_relative_l2_loss"] = worst_rel_l2
     # metrics[f"{prefix}/worst_abs_l2_norm"] = worst_abs_l2
@@ -1524,7 +1527,7 @@ if __name__ == "__main__":
         predictions = trainer.predict(test_dataset, metric_key_prefix="")
         infer_te = time.time()
 
-        print(f'\nTotal inference time (with computing loss): {(infer_te - infer_ts) / config["eval_ndata"]}')
+        print(f"End-to-end prediction time (including warm-up and loss): {infer_te - infer_ts:.6f}s")
 
         test_predictions, test_labels = _trajectory_view(
             test_dataset,
@@ -1612,12 +1615,10 @@ if __name__ == "__main__":
                 f"{initialization_frames + long_rollout_steps} total frames."
             )
 
-            old_inference_time = trainer.inference_time
             old_eval_bs = trainer.args.per_device_eval_batch_size
             old_compute_metrics = trainer.compute_metrics
             old_ar_steps = trainer.ar_steps
             old_output_all_steps = trainer.output_all_steps
-            trainer.inference_time = 0.0
             trainer.args.per_device_eval_batch_size = config.get(
                 "inference_batch_size", config["batch_size"]
             )
@@ -1720,13 +1721,8 @@ if __name__ == "__main__":
                 f"worst_noflip: {rollout_stats['worst_tavg_noflip_all_fields']:.6f} "
                 f"(idx={rollout_stats['worst_tavg_noflip_all_fields_traj_idx']})"
             )
-            print(
-                f"Multi-obstacle 200-step rollout inference time (total): {long_rollout_te - long_rollout_ts}"
-            )
-            print(
-                f"Multi-obstacle 200-step rollout inference time per trajectory: "
-                f"{(long_rollout_te - long_rollout_ts) / long_rollout_dataset._num_traj_total}"
-            )
+            long_rollout_wall_time = long_rollout_te - long_rollout_ts
+            print(f"End-to-end rollout time (including warm-up): {long_rollout_wall_time:.6f}s")
             print(
                 "Rollout temporal diagnostics | "
                 f"pred_step_delta={rollout_diagnostics['pred_mean_step_delta']:.6e}, "
@@ -1741,12 +1737,15 @@ if __name__ == "__main__":
             )
 
             if RANK == 0 or RANK == -1:
+                rollout_timing = long_rollout_predictions.metrics
                 rollout_metrics = {
-                    "test/long_rollout_infer_time": long_rollout_te - long_rollout_ts,
-                    "test/long_rollout_infer_time_per_traj": (
-                        (long_rollout_te - long_rollout_ts) / long_rollout_dataset._num_traj_total
-                    ),
+                    "test/long_rollout_wall_time": long_rollout_wall_time,
+                    "test/long_rollout_wall_time_per_traj": long_rollout_wall_time / long_rollout_dataset._num_traj_total,
+                    "test/long_rollout_samples_timed": rollout_timing["_inference_samples_timed"],
                 }
+                if rollout_timing["_inference_samples_timed"]:
+                    rollout_metrics["test/long_rollout_infer_time"] = rollout_timing["_inference_time"]
+                    rollout_metrics["test/long_rollout_infer_time_per_traj"] = rollout_timing["_inference_time_per_traj"]
                 for quantity in ["velocity_x", "velocity_y", "pressure"]:
                     rollout_metrics[f"test/{quantity}/tavg_flip_nrmse"] = rollout_stats[
                         f"tavg_flip_{quantity}"
@@ -1841,7 +1840,6 @@ if __name__ == "__main__":
                 rollout_metrics["test/nrmse"] = rollout_physical_nrmse_macro
                 wandb.log(rollout_metrics)
 
-            trainer.inference_time = old_inference_time
             trainer.args.per_device_eval_batch_size = old_eval_bs
             trainer.compute_metrics = old_compute_metrics
             trainer.ar_steps = old_ar_steps

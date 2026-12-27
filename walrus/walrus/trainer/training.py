@@ -2156,16 +2156,20 @@ class Trainer:
                     wandb.log(physical_nrmse_wandb, commit=False)
 
             dnrmse_wandb = {}
+            worst_dnrmse_wandb = {}
             for metadata in metadatas:
                 dset_name = metadata.dataset_name
                 key = f"{dset_name}/dnrmse"
-                if key not in loss_dict:
+                if key not in loss_dict or not loss_dict[key].numel():
                     continue
-                mean_dnrmse = loss_dict[key].float().mean().item()
-                dnrmse_wandb[f"test/{dset_name}/dnrmse"] = mean_dnrmse
+                scores = loss_dict[key].float()
+                dnrmse_wandb[f"test/{dset_name}/dnrmse"] = scores.mean().item()
+                worst_dnrmse_wandb[f"test/{dset_name}/worst_dnrmse"] = scores.max().item()
             if len(dnrmse_wandb) == 1:
                 dnrmse_wandb["test/dnrmse"] = next(iter(dnrmse_wandb.values()))
             if dnrmse_wandb:
+                dnrmse_wandb.update(worst_dnrmse_wandb)
+                dnrmse_wandb["test/worst_dnrmse"] = max(worst_dnrmse_wandb.values())
                 logger.info("Dimensionwise nRMSE: %s", dnrmse_wandb)
                 if self.wandb_logging:
                     wandb.log(dnrmse_wandb, commit=False)

@@ -634,6 +634,7 @@ test_rollout_time_per_trajs = []
 test_time_avg_stats = []
 test_physical_nrmse_stats = []
 test_dnrmse_scores = []
+test_worst_dnrmse_scores = []
 worst_traj_l2 = -float('inf')
 worst_traj_idx = -1
 worst_traj_dataset = -1
@@ -650,6 +651,7 @@ with torch.no_grad():
         physical_nrmse_count = 0
         dnrmse_sum = torch.zeros(1, dtype=torch.float64, device=device)
         dnrmse_count = 0
+        worst_dnrmse = 0.0
         dataset_base_idx = 0
         for xx, yy, msk, _ in test_loader:
             loss = 0
@@ -681,6 +683,7 @@ with torch.no_grad():
             dnrmse_batch = dimensionwise_nrmse(pred, yy)
             dnrmse_sum += dnrmse_batch.double().sum()
             dnrmse_count += int(dnrmse_batch.shape[0])
+            worst_dnrmse = max(worst_dnrmse, dnrmse_batch.max().item())
 
             if 'custom_bf' in test_paths[id]:
                 physical_batch_scores = channelwise_physical_nrmse_breakflow(
@@ -722,6 +725,7 @@ with torch.no_grad():
         test_l2_fulls.append(test_l2_full_avg)
         test_rollout_time_per_trajs.append(rollout_time_per_traj)
         test_dnrmse_scores.append(float(dnrmse_sum / max(1, dnrmse_count)))
+        test_worst_dnrmse_scores.append(worst_dnrmse)
         dataset_time_avg_stats = {
             key: time_avg_sums[key] / max(1, time_avg_counts[key])
             for key in time_avg_sums
@@ -766,12 +770,15 @@ for dataset_name, step_val, full_val in zip(test_paths, test_l2_steps, test_l2_f
     safe_name = dataset_name.replace('/', '_')
     final_log[f'final/test/{safe_name}/l2_step'] = step_val
     final_log[f'final/test/{safe_name}/l2_full'] = full_val
-for dataset_name, dnrmse_val in zip(test_paths, test_dnrmse_scores):
+for dataset_name, dnrmse_val, worst_val in zip(test_paths, test_dnrmse_scores, test_worst_dnrmse_scores):
     safe_name = dataset_name.replace('/', '_')
     final_log[f'final/test/{safe_name}/dnrmse'] = dnrmse_val
+    final_log[f'final/test/{safe_name}/worst_dnrmse'] = worst_val
 if test_dnrmse_scores:
     final_log['final/test/dnrmse'] = float(np.mean(test_dnrmse_scores))
+    final_log['final/test/worst_dnrmse'] = max(test_worst_dnrmse_scores)
     final_log['test/dnrmse'] = final_log['final/test/dnrmse']
+    final_log['test/worst_dnrmse'] = final_log['final/test/worst_dnrmse']
 for dataset_name, rollout_time_val in zip(test_paths, test_rollout_time_per_trajs):
     safe_name = dataset_name.replace('/', '_')
     final_log[f'final/test/{safe_name}/rollout_time_per_traj'] = rollout_time_val
@@ -800,6 +807,7 @@ wandb.log(final_log)
 print('final test, l2 step {}, l2 full {}, test time {:.5f}'.format(', '.join(['{:.5f}'.format(val) for val in test_l2_steps]), ', '.join(['{:.5f}'.format(val) for val in test_l2_fulls]), test_time))
 print('final rollout inference time per trajectory {}, mean {:.5f}'.format(', '.join(['{:.5f}s'.format(val) for val in test_rollout_time_per_trajs]), final_log['final/rollout_time_per_traj']))
 print('final dNRMSE {}, mean {:.5f}'.format(', '.join(['{:.5f}'.format(val) for val in test_dnrmse_scores]), final_log.get('final/test/dnrmse', 0.0)))
+print(f"test/worst_dnrmse: {final_log.get('test/worst_dnrmse', 0.0):.5f}")
 print(f"[TEST] worst trajectory idx = {worst_traj_idx}, dataset_id = {worst_traj_dataset}, worst full-trajectory L2 = {final_log['final/worst_traj_l2']:.5f}")
 
 wandb.finish()

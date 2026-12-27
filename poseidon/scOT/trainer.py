@@ -233,6 +233,7 @@ from torch.utils.data import SequentialSampler
 from transformers.optimization import get_cosine_schedule_with_warmup
 from torch.optim.lr_scheduler import LambdaLR
 import types
+import time
 
 @dataclass
 class TrainingArguments(TrainingArguments_):
@@ -285,10 +286,11 @@ class Trainer(Trainer_):
         self.warmed_up_train = False
         self.warmed_up_optimizer = False
         self.warmed_up_scheduler = False
-        self.warmed_up_inference = False
-        self.inference_time = 0
+        self.inference_time = 0.0
+        self.inference_samples_timed = 0
         self.inference_batches_seen = 0
         self.inference_timing_warmup_batches = 3
+        self._separate_inference_warmup = False
         self.isTesting = False
         self.step_cnt = 0
         self.cur_step_time = 0.0
@@ -522,7 +524,29 @@ class Trainer(Trainer_):
         return shifted_history
 
     def _model_forward(self, model, inputs):
-        # print("model forward called")
+        if not self.isTesting:
+            return self._forward_impl(model, inputs)
+
+        self.inference_batches_seen += 1
+        if self._separate_inference_warmup:
+            if self.inference_batches_seen == 1:
+                for _ in range(self.inference_timing_warmup_batches):
+                    self._forward_impl(model, inputs)
+        elif self.inference_batches_seen <= self.inference_timing_warmup_batches:
+            return self._forward_impl(model, inputs)
+
+        batch = inputs["pixel_values"]
+        if batch.is_cuda:
+            torch.cuda.synchronize(batch.device)
+        start = time.perf_counter()
+        outputs = self._forward_impl(model, inputs)
+        if batch.is_cuda:
+            torch.cuda.synchronize(batch.device)
+        self.inference_time += time.perf_counter() - start
+        self.inference_samples_timed += batch.shape[0]
+        return outputs
+
+    def _forward_impl(self, model, inputs):
         if self.ar_steps is not None and model.config.use_conditioning:
             # TODO: if outputs is not a dataclass this will break
             if isinstance(self.ar_steps, int):
@@ -640,25 +664,9 @@ class Trainer(Trainer_):
                     "num_ar_steps must be an integer or a list of integers."
                 )
         else:
-            ts = time.time()
-            # print(inputs["pixel_values"].shape)
             outputs = model(**inputs)
-            if torch.cuda.is_available():
+            if not self.isTesting and torch.cuda.is_available():
                 torch.cuda.synchronize()
-            te = time.time()
-
-            # print(f"isTesting: {self.isTesting}")
-
-            # if not self.warmed_up_inference and self.isTesting:
-            #     self.warmed_up_inference = True
-
-            # if self.isTesting and self.warmed_up_inference:
-            if self.isTesting:
-                if self.inference_batches_seen >= self.inference_timing_warmup_batches:
-                    self.inference_time += (te-ts)
-                self.inference_batches_seen += 1
-
-            # print(f"inference time: {te-ts}")
 
         return outputs
 
@@ -921,21 +929,47 @@ class Trainer(Trainer_):
 
         return self.lr_scheduler
 
+    def get_test_dataloader(self, test_dataset):
+        loader = super().get_test_dataloader(test_dataset)
+        try:
+            num_batches = len(loader)
+        except (TypeError, NotImplementedError):
+            num_batches = None
+        if num_batches == 0:
+            raise ValueError("Cannot time inference because the test loader has no batches.")
+        self._separate_inference_warmup = (
+            num_batches is None or num_batches <= self.inference_timing_warmup_batches
+        )
+        return loader
+
     def predict(self, test_dataset, ignore_keys=None, metric_key_prefix="test"):
 
-        self.isTesting = True
         self.inference_batches_seen = 0
+        self.inference_samples_timed = 0
         self.inference_time = 0.0
-        print(f"Set isTesting: {self.isTesting}")
+        self.isTesting = True
+        try:
+            out = super().predict(
+                test_dataset=test_dataset,
+                ignore_keys=ignore_keys,
+                metric_key_prefix=metric_key_prefix,
+            )
+        finally:
+            self.isTesting = False
 
-        out = super().predict(
-            test_dataset=test_dataset,
-            ignore_keys=ignore_keys,
-            metric_key_prefix=metric_key_prefix,
-        )  
-        
-        print(f"Total inference time: {self.inference_time}")    
-        print(f"Inference time per data: {self.inference_time / test_dataset.num_trajectories}")
+        out.metrics[f"{metric_key_prefix}_inference_samples_timed"] = self.inference_samples_timed
+        if self.inference_samples_timed:
+            samples_per_traj = getattr(test_dataset, "samples_per_traj", None) or getattr(
+                test_dataset, "multiplier", 1
+            )
+            timed_trajectories = self.inference_samples_timed / samples_per_traj
+            time_per_traj = self.inference_time / timed_trajectories
+            out.metrics[f"{metric_key_prefix}_inference_time"] = self.inference_time
+            out.metrics[f"{metric_key_prefix}_inference_time_per_traj"] = time_per_traj
+            print(f"Total inference time: {self.inference_time} ({self.inference_samples_timed} timed samples)")
+            print(f"Inference time per trajectory: {time_per_traj}")
+        else:
+            print("Inference time per trajectory: N/A (no test samples processed)")
 
         return out
 

@@ -906,6 +906,7 @@ class Trainer:
       if wb:
         final_wandb_metrics = _flatten_for_wandb(final_eval, prefix="eval")
         final_wandb_metrics["test/dnrmse"] = float(final_eval["dnrmse"])
+        final_wandb_metrics["test/worst_dnrmse"] = float(final_eval["worst_dnrmse"])
         wandb.log(final_wandb_metrics, step=int(it))
 
       # ---- Per-trajectory L2 distribution + worst-case logging ----
@@ -1081,6 +1082,7 @@ class Trainer:
       mean = lambda *x: np.mean(x).item()
       metrics_out = { key: jax.tree.map(mean, *value) for key, value in metrics.items() }
       metrics_out["dnrmse"] = float(np.mean(dnrmse_samples))
+      metrics_out["worst_dnrmse"] = float(np.max(dnrmse_samples)) if dnrmse_samples else float("nan")
       return metrics_out
 
     return eval
