@@ -474,6 +474,7 @@ class Trainer:
         rank: int = 0,
         world_size: int = 1,
         enable_amp: bool = False,
+        inference_enable_amp: bool = False,
         amp_type: str = "float16",  # bfloat not supported in FFT
         grad_acc_steps: int = 1,
         big_batch_multiplier: int = 1,
@@ -645,6 +646,7 @@ class Trainer:
         self.short_validation_length = short_validation_length
         self.num_time_intervals = num_time_intervals
         self.enable_amp = enable_amp
+        self.inference_enable_amp = inference_enable_amp
         self.grad_acc_steps = grad_acc_steps
         self.big_batch_multiplier = big_batch_multiplier
         self.big_batch_before = big_batch_before
@@ -1732,7 +1734,7 @@ class Trainer:
 
             with torch.autocast(
                 device_type=self.device.type,
-                enabled=self.enable_amp,
+                enabled=self.inference_enable_amp,
                 dtype=self.amp_type,
             ):
                 for j, batch in enumerate(dataloader):
@@ -2641,6 +2643,8 @@ class Trainer:
                 self.grad_scaler.update()
                 self.optimizer.zero_grad(set_to_none=True)
 
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
                 t1 = time.time()
                 opt_steps_done += 1
 
@@ -2719,7 +2723,7 @@ class Trainer:
 
         it = iter(dataloader)
         times = []
-        n_samples = 0
+        timed_samples = 0
 
         # optional: reduce noise
         if torch.cuda.is_available():
@@ -2749,7 +2753,7 @@ class Trainer:
             t1 = 0
             with torch.autocast(
                 device_type=self.device.type,
-                enabled=self.enable_amp,
+                enabled=self.inference_enable_amp,
                 dtype=self.amp_type,
             ):
                 t0 = time.time()
@@ -2760,25 +2764,26 @@ class Trainer:
                     train=False,
                     fake_pass=False,
                 )
+                if torch.cuda.is_available():
+                    torch.cuda.synchronize()
                 t1 = time.time()
 
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
 
             B = int(_y_ref.shape[0])
-            n_samples += B
-
             print(f"[INFER TIME] per-sample={(t1 - t0) / max(B,1):.6f}s  batch_B={B}")
 
             # discard burn-in batches (compilation/caches)
             if k >= burn_in:
                 times.append(t1 - t0)
+                timed_samples += B
 
         # local stats
         local_total_s = float(np.sum(times))
         local_batches = float(len(times))
         local_avg_s_per_batch = local_total_s / max(local_batches, 1.0)
-        local_avg_s_per_sample = local_total_s / max(float(n_samples) * (local_batches / max(num_batches - burn_in, 1)), 1.0)
+        local_avg_s_per_sample = local_total_s / max(float(timed_samples), 1.0)
 
         out = {
             "local_avg_s_per_batch": local_avg_s_per_batch,
@@ -2914,8 +2919,8 @@ class Trainer:
 
         sec_per_opt_step = self._profile_optimizer_step_time(
             train_dataloader,
-            warmup_optimizer_steps=5,    # e.g. 5 optimizer steps
-            burn_in_optimizer_steps=2,   # discard first 2
+            warmup_optimizer_steps=10,
+            burn_in_optimizer_steps=5,
         )
         # all ranks should reset scheduler consistently
         if self.is_distributed:
@@ -2930,7 +2935,7 @@ class Trainer:
         infer_stats = self.profile_rollout_infer_time_on_train_batch(
             train_dataloader,
             num_batches=8,
-            burn_in=2,
+            burn_in=3,
             train=False,
         )
         if self.rank == 0:

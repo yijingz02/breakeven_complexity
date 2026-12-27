@@ -63,15 +63,16 @@ parser.add_argument('--normalize',type=int, default=0)
 
 ### DPOT
 parser.add_argument('--patch_size',type=int, default=8)
-parser.add_argument('--n_blocks',type=int, default=8)
+parser.add_argument('--n_blocks',type=int, default=4)
 parser.add_argument('--mlp_ratio',type=int, default=1)
 parser.add_argument('--out_layer_dim', type=int, default=32)
 
-parser.add_argument('--batch_size', type=int, default=20)
-parser.add_argument('--inference_batch_size', type=int, default=20,
+parser.add_argument('--batch_size', type=int, default=None)
+parser.add_argument('--inference_batch_size', type=int, default=None,
                     help='Batch size used by validation and test dataloaders')
 parser.add_argument('--epochs', type=int, default=500)
-parser.add_argument('--lr', type=float, default=0.001)
+parser.add_argument('--lr', type=float, default=None)
+parser.add_argument('--weight_decay', type=float, default=1e-4)
 parser.add_argument('--opt',type=str, default='adam', choices=['adam','lamb'])
 parser.add_argument('--beta1',type=float,default=0.9)
 parser.add_argument('--beta2',type=float,default=0.9)
@@ -222,6 +223,13 @@ print(f"Current working directory: {os.getcwd()}")
 ################################################################
 train_paths = args.train_paths
 test_paths = args.test_paths
+is_breakflow = any('breakflow' in str(path).lower() for path in [*train_paths, *test_paths])
+if args.batch_size is None:
+    args.batch_size = 16 if is_breakflow else 64
+if args.inference_batch_size is None:
+    args.inference_batch_size = args.batch_size
+if args.lr is None:
+    args.lr = 1e-4 if is_breakflow else 1e-3
 args.data_weights = [1] * len(args.train_paths) if len(args.data_weights) == 1 else args.data_weights
 print('args',args)
 
@@ -258,9 +266,9 @@ if args.resume_path:
 
 #### set optimizer
 if args.opt == 'lamb':
-    optimizer = Lamb(model.parameters(), lr=args.lr, betas = (args.beta1, args.beta2), adam=True, debias=False,weight_decay=1e-4)
+    optimizer = Lamb(model.parameters(), lr=args.lr, betas = (args.beta1, args.beta2), adam=True, debias=False,weight_decay=args.weight_decay)
 else:
-    optimizer = Adam(model.parameters(), lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=1e-6)
+    optimizer = Adam(model.parameters(), lr=args.lr, betas=(args.beta1, args.beta2), weight_decay=args.weight_decay)
 
 default_total_steps = max(1, args.epochs * len(train_loader))
 default_total_epochs = max(1, args.epochs)

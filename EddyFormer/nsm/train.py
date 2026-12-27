@@ -185,26 +185,16 @@ def cap_train_loader(dataloader, trainer, cfg):
 # ---------------------------------------------------------------------------- #
 
 def _align_pred_targ(pred, targ):
-  """
-  Align pred/target for L2 metrics.
-  - If same ndim and both look like (..., C) channels, crop to min(C)
-  - Then flatten and crop to min(total_elems) as a last resort
-  Returns: (pred_flat, targ_flat)
-  """
   p = _as_array(pred)
   t = _as_array(targ)
-
-  # First try: align channel dim if it exists (last dim differs)
-  if p.ndim == t.ndim and p.ndim >= 3 and p.shape[-1] != t.shape[-1]:
-    c = min(p.shape[-1], t.shape[-1])
-    p = p[..., :c]
-    t = t[..., :c]
-
-  # Last resort: flatten and crop to min length
+  if p.shape != t.shape:
+    raise ValueError(
+      f"Prediction/target shape mismatch: pred={p.shape}, target={t.shape}. "
+      "Check the checkpoint output channels and dataset configuration."
+    )
   pf = jnp.ravel(p)
   tf = jnp.ravel(t)
-  n = jnp.minimum(pf.shape[0], tf.shape[0])
-  return pf[:n], tf[:n]
+  return pf, tf
 
 def l2_rmse(pred, targ, eps: float = 1e-12):
   pf, tf = _align_pred_targ(pred, targ)
@@ -247,11 +237,12 @@ def per_traj_l2_rel_distribution(
     print(len(data), "timesteps in trajectory???")
 
     for i in range(len(data)):
-      # same branching as your eval: handle possible channel mismatch in ic
-      if u.value.shape[-1] == data[i].ic.value.shape[-1]:
-        out = forward(variable, ic=u)
-      else:
-        out = forward(variable, ic=data[i].ic)
+      if u.value.shape != data[i].ic.value.shape:
+        raise ValueError(
+          f"Autoregressive state/input shape mismatch: state={u.value.shape}, "
+          f"expected={data[i].ic.value.shape}."
+        )
+      out = forward(variable, ic=u)
 
       u_pred = out.u if isinstance(out.u, Grid) else out.u.eval(data[i].ut.resolution)
       ut = data[i].ut
@@ -379,7 +370,7 @@ class Trainer:
       b1 = kw.get("b1", 0.9)
       b2 = kw.get("b2", 0.999)
       eps = kw.get("eps", 1e-8)
-      wd  = kw.get("weight_decay", 0.0)
+      wd  = kw.get("weight_decay", 1e-4)
 
       return optax.chain(
         optax.scale_by_adam(b1=b1, b2=b2, eps=eps),
@@ -637,8 +628,8 @@ class Trainer:
       
       step_tmp, forward_tmp = make_step_and_forward()
 
-      warm_timing_steps = int(getattr(cfg.train, "warm_timing_steps", 8) or 8)
-      warm_discard_steps = int(getattr(cfg.train, "warm_discard_steps", (3 if cfg.compile else 1)) or 0)
+      warm_timing_steps = int(getattr(cfg.train, "warm_timing_steps", 5) or 5)
+      warm_discard_steps = int(getattr(cfg.train, "warm_discard_steps", 5) or 0)
 
       prng, subkey = jrand.split(prng)
       warm_dataset = flow.dataset("train", subkey, trainer.window, 64, trainer.num_cpu_proc)
@@ -1028,17 +1019,23 @@ class Trainer:
       print(len(data), "timesteps in eval rollout???")
 
       for i in range(len(data)):
-        if u.value.shape[-1] == data[i].ic.value.shape[-1]:
-          out = f(variable, ic=u)
-        else:
-          out = f(variable, ic=data[i].ic)
+        if u.value.shape != data[i].ic.value.shape:
+          raise ValueError(
+            f"Autoregressive state/input shape mismatch: state={u.value.shape}, "
+            f"expected={data[i].ic.value.shape}."
+          )
+        out = f(variable, ic=u)
 
         u = out.u if isinstance(out.u, Grid) else out.u.eval(data[i].ut.resolution)
         ut = data[i].ut
 
-        channels = min(u.value.shape[-1], ut.value.shape[-1])
-        pred_value = u.value[..., :channels]
-        ref_value = ut.value[..., :channels]
+        if u.value.shape != ut.value.shape:
+          raise ValueError(
+            f"Prediction/target shape mismatch in evaluation: pred={u.value.shape}, "
+            f"target={ut.value.shape}."
+          )
+        pred_value = u.value
+        ref_value = ut.value
         reduction_dims = tuple(range(1, ref_value.ndim - 1))
         channel_diff2 = jnp.square(pred_value - ref_value).sum(axis=reduction_dims)
         channel_ref2 = jnp.square(ref_value).sum(axis=reduction_dims)

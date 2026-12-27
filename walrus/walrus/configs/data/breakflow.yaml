@@ -4,8 +4,8 @@ well_base_path: /data/well_format/
 wandb_data_name: breakflow
 module_parameters:
   _target_: walrus.data.MixedWellDataModule
-  batch_size: 8
-  inference_batch_size: 8
+  batch_size: 16
+  inference_batch_size: 16
   single_frame_initialization: false
   n_steps_input: 10
   n_steps_output: 1

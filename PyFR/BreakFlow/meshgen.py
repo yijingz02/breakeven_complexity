@@ -616,7 +616,15 @@ def random_rectangle_mesh(output="mesh.msh",
 
     random.seed(seed)
     rectangles = []
-    data = {'seed': seed, 'parameters': {}}
+    data = {
+        'seed': seed,
+        'domain_bounds': {'x': [0, 50], 'y': [-25, 25]},
+        'refinement_zone': {'x': [5, 45], 'y': [-20, 20]},
+        'max_area': max_area,
+        'min_dist': min_dist,
+        'centerline': centerline,
+        'parameters': {},
+    }
 
     for center_x in range(11, 25, min_dist):
         for center_y in range(0 if centerline else min_dist, 15, min_dist):

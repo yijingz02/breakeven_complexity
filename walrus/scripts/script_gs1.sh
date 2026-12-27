@@ -12,8 +12,8 @@ for NDATA in "${ndatas[@]}"; do
     distribution=local model=isotropic_model name=Walrus_ft_example trainer=globalnorm trainer.grad_acc_steps=1 server=gpuxl \
     optimizer=adam optimizer.lr=1e-3 logger.wandb_project_name="walrus_gs" \
     trainer.enable_amp=True model.gradient_checkpointing_freq=1 trainer.log_interval=1000 trainer.clip_gradient=1 \
-    data.module_parameters.batch_size=100 \
-    data.module_parameters.inference_batch_size=100 \
+    data.module_parameters.batch_size=200 \
+    data.module_parameters.inference_batch_size=200 \
     data.module_parameters.n_steps_input=10 \
     data.module_parameters.n_steps_output=1 \
     data.module_parameters.well_dataset_info.gs_exponax.path="${DATA_PATH}" \
@@ -34,5 +34,5 @@ for NDATA in "${ndatas[@]}"; do
     ++trainer.time_budget_s=$BUDGET \
     ++trainer.Ndata_generated=$NDATA \
     ++trainer.gen_time_s=0.47509707514047617 \
-    ++trainer.save_path=$SAVE_PATH
+    ++trainer.save_path=$SAVE_PATH ++optimizer.weight_decay=0.01
 done

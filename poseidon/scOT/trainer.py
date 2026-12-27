@@ -287,6 +287,8 @@ class Trainer(Trainer_):
         self.warmed_up_scheduler = False
         self.warmed_up_inference = False
         self.inference_time = 0
+        self.inference_batches_seen = 0
+        self.inference_timing_warmup_batches = 3
         self.isTesting = False
         self.step_cnt = 0
         self.cur_step_time = 0.0
@@ -641,6 +643,8 @@ class Trainer(Trainer_):
             ts = time.time()
             # print(inputs["pixel_values"].shape)
             outputs = model(**inputs)
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
             te = time.time()
 
             # print(f"isTesting: {self.isTesting}")
@@ -650,7 +654,9 @@ class Trainer(Trainer_):
 
             # if self.isTesting and self.warmed_up_inference:
             if self.isTesting:
-                self.inference_time += (te-ts)
+                if self.inference_batches_seen >= self.inference_timing_warmup_batches:
+                    self.inference_time += (te-ts)
+                self.inference_batches_seen += 1
 
             # print(f"inference time: {te-ts}")
 
@@ -918,6 +924,8 @@ class Trainer(Trainer_):
     def predict(self, test_dataset, ignore_keys=None, metric_key_prefix="test"):
 
         self.isTesting = True
+        self.inference_batches_seen = 0
+        self.inference_time = 0.0
         print(f"Set isTesting: {self.isTesting}")
 
         out = super().predict(
@@ -965,7 +973,7 @@ class Trainer(Trainer_):
             # print(f"warm up step time: {self.cur_step_time}")
 
         kept = step_times[discard_first:]
-        avg_step_time = (sum(kept) / len(kept)) + 0.01
+        avg_step_time = sum(kept) / max(1, len(kept))
 
         self.is_warmingup = False
 

@@ -196,15 +196,17 @@ device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 # read config values with defaults
 ntrain = int(_cfg_get('ndata', 1000))
-ntest = int(_cfg_get('ntest', 100))
+ntest = int(_cfg_get('ntest', 1000))
 noise_std = float(_cfg_get('noise_std', 0.01))
 
 modes = int(_cfg_get('modes', 16))
 width = int(_cfg_get('width', 64))
-n_layers = int(_cfg_get('n_layers', 16))
+n_layers = int(_cfg_get('n_layers', 24))
 
 time_budget = float(_cfg_get('budget', 100.0))
-per_step_time = float(_cfg_get('per_step_time', 0.17))
+profiling_warmup_steps = int(_cfg_get('profiling_warmup_steps', 5))
+profiling_measure_steps = int(_cfg_get('profiling_measure_steps', 5))
+per_step_time = None
 per_data_generation_time = float(_cfg_get('per_data_generation_time', 0.47509707514047617))
 per_sample_downsample_time = float(_cfg_get('per_sample_downsample_time', 0))
 
@@ -228,9 +230,7 @@ train_budget = time_budget - generation_time - downsample_time
 if train_budget <= 0:
     raise SystemExit("no train budget")
 
-scheduler_step = int((train_budget // per_step_time) * 0.1)
-if scheduler_step < 1:
-    scheduler_step = 1
+scheduler_step = 1
 scheduler_gamma = float(_cfg_get('scheduler_gamma', 0.5))
 
 print(f"train budget: {train_budget:.2f}")
@@ -310,7 +310,7 @@ loss_fn = LpLoss()
 # simple data file handling: load first chunk and a val chunk
 data_path = _cfg_get('data_path', '.')
 train_loader = load_data_np(data_path, 0, min(2000, ntrain), sub, S, T_in, T_rollout)
-val_loader = load_data_np(data_path, 'val', 100, sub, S, T_in, T_rollout)
+val_loader = load_data_np(data_path, 'val', ntest, sub, S, T_in, T_rollout)
 
 # Training loop (kept concise; follows original style)
 model.train()
@@ -318,32 +318,35 @@ cur_total_time = 0.0
 ep = 0
 best_full_loss = float('inf')
 
-# warmup
+profile_times = []
 for xx, yy in train_loader:
-    for t in range(T_rollout):
+    for profile_idx in range(profiling_warmup_steps + profiling_measure_steps):
         optimizer.zero_grad(set_to_none=True)
-        if t == 0:
-            inp = xx[..., :T_in, :]
-        elif t < T_in:
-            inp = torch.cat([xx[..., -T_in + t:, :], yy[..., :t, :]], dim=-2)
-        else:
-            inp = yy[..., t - T_in:t, :]
+        inp = xx[..., :T_in, :]
         inp = inp.reshape(batch_size, S, S, T_in * 2)
         if noise_std > 0:
             inp = inp + noise_std * torch.randn_like(inp)
-        y = yy[..., t, :]
+        y = yy[..., 0, :]
         inp = inp.to(device)
         y = y.to(device)
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
         out = model(inp)['forecast']
         loss = loss_fn(out, y)
         loss.backward()
         optimizer.step()
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        if profile_idx >= profiling_warmup_steps:
+            profile_times.append(time.perf_counter() - t0)
         inp = inp.to('cpu')
         y = y.to('cpu')
-        break
     break
 
-print('warm up finished')
+per_step_time = float(np.mean(profile_times))
+scheduler.step_size = max(1, int((train_budget / per_step_time) * 0.1))
+print(f'profiled per_step_time={per_step_time:.6f}s from {len(profile_times)} measured steps; scheduler_step={scheduler.step_size}')
 
 # main loop with budget
 while cur_total_time < train_budget:
@@ -419,6 +422,9 @@ while cur_total_time < train_budget:
 model.eval()
 dnrmse_sum = 0.0
 dnrmse_count = 0
+worst_nrmse = -float('inf')
+worst_traj_idx = -1
+global_base = 0
 with torch.no_grad():
     for xx, yy in val_loader:
         window = xx[..., :T_in, :]
@@ -432,8 +438,15 @@ with torch.no_grad():
         batch_dnrmse = dimensionwise_nrmse(pred_rollout, yy)
         dnrmse_sum += float(batch_dnrmse.sum().item())
         dnrmse_count += int(batch_dnrmse.shape[0])
+        batch_worst, batch_idx = torch.max(batch_dnrmse, dim=0)
+        batch_worst = float(batch_worst.item())
+        if batch_worst > worst_nrmse:
+            worst_nrmse = batch_worst
+            worst_traj_idx = global_base + int(batch_idx.item())
+        global_base += int(batch_dnrmse.shape[0])
 test_dnrmse = dnrmse_sum / max(1, dnrmse_count)
 print(f"test dNRMSE: {test_dnrmse}")
+print(f"worst nRMSE: {worst_nrmse} (trajectory {worst_traj_idx})")
 
 # final save
 torch.save(model, os.path.join(save_dir, 'model', 'ffno_model.pt'))

@@ -29,6 +29,9 @@ def get_config() -> ConfigDict:
       "scheduler": placeholder(str),
       # optimizer name
       "optimizer": "adam",
+      "optimizer_kwargs": {
+        "weight_decay": 1e-4,
+      },
 # ----------------------------------- BATCH ---------------------------------- #
       # training batch size
       "batch_size": 16,

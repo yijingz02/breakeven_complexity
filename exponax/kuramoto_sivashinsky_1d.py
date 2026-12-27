@@ -94,9 +94,12 @@ def run_ks(u0_np, grid, L, dt, save_times):
 
 
 def nrmse(pred, true):
-    mse = np.mean((pred - true) ** 2, axis=(1, 2))
-    var = np.var(true, axis=(1, 2))
-    return np.mean(np.sqrt(mse / (var + 1e-12)))
+    diff = (pred - true).reshape(pred.shape[0], -1)
+    ref = true.reshape(true.shape[0], -1)
+    return np.mean(
+        np.linalg.norm(diff, axis=1)
+        / np.maximum(np.linalg.norm(ref, axis=1), 1e-12)
+    )
 
 
 def make_pairs(n, grid_high, grid_low, dt_low, dt_high, save_interval):

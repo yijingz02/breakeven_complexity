@@ -26,17 +26,18 @@ parser.add_argument("--modes", type=int, default=16, help="Fourier modes.")
 parser.add_argument("--n_layers", type=int, default=24, help="Number of FFNO layers.")
 parser.add_argument("--budget", type=float, default=100, help="Time budget in seconds.")
 parser.add_argument("--ndata", type=int, default=1000, help="Training data size.")
+parser.add_argument("--ntest", type=int, default=1000, help="Number of test trajectories to evaluate.")
 parser.add_argument("--data_path", type=str, default=".", help="Path to .npy data.")
 parser.add_argument("--batch_size", type=int, default=16, help="Batch size.")
 parser.add_argument("--inference_batch_size", type=int, default=16, help="Batch size for validation and inference.")
 parser.add_argument("--reduced_resolution", type=int, default=1, help="Downsample factor for H/W.")
 parser.add_argument("--noise_std", type=float, default=0.01, help="Input Gaussian noise std.")
-parser.add_argument("--per_data_generation_time", type=float, default=180.0,
+parser.add_argument("--per_data_generation_time", type=float, default=136.904521,
                     help="Time to generate one training sample (seconds).")
 
 # multiframe + horizon
 parser.add_argument("--T_in", type=int, default=5, help="History window length (frames).")
-parser.add_argument("--T_total_used", type=int, default=21, help="Total frames used from each traj.")
+parser.add_argument("--T_total_used", type=int, default=40, help="Total frames used from each traj.")
 # (rollout steps) T = T_total_used - T_in
 
 # mask semantics and loss options
@@ -57,6 +58,8 @@ parser.add_argument("--std_p",   type=float, default=1.060120940208435)
 parser.add_argument("--use_autoregressive", action="store_true", default=False, help="Use autoregressive rollout during training.")
 parser.add_argument("--single_frame_initialization", action="store_true", default=False,
                     help="Initialize the history with repeated copies of its first frame.")
+parser.add_argument("--profiling_warmup_steps", type=int, default=5)
+parser.add_argument("--profiling_measure_steps", type=int, default=5)
 
 args = parser.parse_args()
 
@@ -231,7 +234,7 @@ class FNOFactorized2DBlock(nn.Module):
 # Training config (your style)
 # -------------------------
 ntrain = int(args.ndata)
-ntest = 100
+ntest = int(args.ntest)
 noise_std = float(args.noise_std)
 
 modes = int(args.modes)
@@ -239,7 +242,7 @@ width = int(args.width)
 n_layers = int(args.n_layers)
 
 time_budget = float(args.budget)
-per_step_time = 0.41
+per_step_time = None
 per_data_generation_time = float(args.per_data_generation_time)
 per_sample_downsample_time = 0
 
@@ -256,9 +259,9 @@ print(f"train budget: {train_budget:.2f}")
 
 batch_size = int(args.batch_size)
 inference_batch_size = int(args.inference_batch_size)
-learning_rate = 1e-3
+learning_rate = 1e-4
 
-scheduler_step = max(1, int((train_budget // per_step_time) * 0.1))
+scheduler_step = 1
 scheduler_gamma = 0.5
 print(learning_rate, scheduler_step, scheduler_gamma)
 
@@ -326,6 +329,25 @@ def traj_rel_l2(preds, targets, fluid=None, eps=1e-12):
     num = torch.norm(diff.reshape(B, -1), p=2, dim=1)
     den = torch.norm(targets.reshape(B, -1), p=2, dim=1).clamp_min(eps)
     return num / den
+
+
+def gauge_center_pressure(preds, targets, fluid=None):
+    if preds.shape[-1] < 3 or targets.shape[-1] < 3:
+        raise ValueError("BreakFlow metrics require vx, vy, and pressure channels")
+    if fluid is None:
+        weight = torch.ones_like(preds[..., :1])
+    else:
+        weight = fluid.unsqueeze(-2).expand_as(preds[..., :1])
+    count = weight.sum(dim=(1, 2), keepdim=True).clamp_min(1.0)
+    pred = preds.clone()
+    target = targets.clone()
+    pred[..., 2] -= (
+        (pred[..., 2:3] * weight).sum(dim=(1, 2), keepdim=True) / count
+    ).squeeze(-1)
+    target[..., 2] -= (
+        (target[..., 2:3] * weight).sum(dim=(1, 2), keepdim=True) / count
+    ).squeeze(-1)
+    return pred, target
 
 
 # -------------------------
@@ -479,9 +501,6 @@ if use_checkpoint:
     if torch.cuda.is_available() and ckpt.get("cuda_rng_state", None) is not None:
         torch.cuda.set_rng_state_all(ckpt["cuda_rng_state"])
 
-# -------------------------
-# Warm-up (one step)
-# -------------------------
 model.train()
 ep = 0
 cur_total_time = 0.0
@@ -489,6 +508,7 @@ if use_checkpoint:
     ep = int(ckpt["epoch"])
     cur_total_time = float(ckpt["train_time"])
 
+profile_times = []
 for xx, yy, mask in train_loader:
     xx = xx.to(device)
     yy = yy.to(device)
@@ -498,15 +518,10 @@ for xx, yy, mask in train_loader:
     mask = mask.to(device)
     fluid = to_fluid_mask(mask)
 
-    for t in range(T_rollout):
+    for profile_idx in range(args.profiling_warmup_steps + args.profiling_measure_steps):
         optimizer.zero_grad(set_to_none=True)
 
-        if t == 0:
-            win = xx[..., :T_in, :]
-        elif t < T_in:
-            win = torch.cat([xx[..., -T_in + t:, :], yy[..., :t, :]], dim=-2)
-        else:
-            win = yy[..., t - T_in:t, :]
+        win = xx[..., :T_in, :]
 
         inp = win.reshape(win.shape[0], win.shape[1], win.shape[2], 3 * T_in)
         inp = torch.cat([inp, mask], dim=-1)
@@ -514,7 +529,10 @@ for xx, yy, mask in train_loader:
         if noise_std > 0:
             inp = inp + noise_std * torch.randn_like(inp)
 
-        y = yy[..., t, :]
+        y = yy[..., 0, :]
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
         out = model(inp)['forecast']
 
         if args.zero_pred_in_obstacle:
@@ -523,10 +541,15 @@ for xx, yy, mask in train_loader:
         loss = step_loss_sum(out, y, fluid)
         loss.backward()
         optimizer.step()
-        break
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        if profile_idx >= args.profiling_warmup_steps:
+            profile_times.append(time.perf_counter() - t0)
     break
 
-print("warm up finished")
+per_step_time = float(np.mean(profile_times))
+scheduler.step_size = max(1, int((train_budget / per_step_time) * 0.1))
+print(f"profiled per_step_time={per_step_time:.6f}s from {len(profile_times)} measured steps; scheduler_step={scheduler.step_size}")
 gc.collect()
 torch.cuda.empty_cache()
 
@@ -651,6 +674,7 @@ model.eval()
 val_step_loss_sum = 0.0
 val_samples = 0
 worst_loss = -math.inf
+worst_nrmse = -math.inf
 worst_idx = -1
 global_base = 0
 full_loss_sum = 0.0
@@ -696,9 +720,11 @@ with torch.no_grad():
         preds = torch.cat(preds_list, dim=-2)  # (B,H,W,T,3)
 
         fluid_cpu = to_fluid_mask(mask_cpu) if not args.no_mask_loss else None
-        per_sample = traj_l2(preds, yy, fluid=fluid_cpu) / T_rollout
-        # per_sample = traj_rel_l2(preds, yy, fluid=fluid_cpu)
-        dnrmse_batch = dimensionwise_nrmse(preds, yy)
+        metric_preds, metric_targets = gauge_center_pressure(
+            preds, yy, fluid=fluid_cpu
+        )
+        per_sample = traj_rel_l2(metric_preds, metric_targets, fluid=fluid_cpu)
+        dnrmse_batch = dimensionwise_nrmse(metric_preds, metric_targets)
 
         full_loss_sum += float(per_sample.sum().item())
         dnrmse_sum += float(dnrmse_batch.sum().item())
@@ -706,10 +732,15 @@ with torch.no_grad():
         batch_worst_loss, batch_worst_j = torch.max(per_sample, dim=0)
         batch_worst_loss = float(batch_worst_loss.item())
         batch_worst_j = int(batch_worst_j.item())
+        batch_worst_nrmse, batch_worst_nrmse_j = torch.max(dnrmse_batch, dim=0)
+        batch_worst_nrmse = float(batch_worst_nrmse.item())
+        batch_worst_nrmse_j = int(batch_worst_nrmse_j.item())
 
         if batch_worst_loss > worst_loss:
             worst_loss = batch_worst_loss
-            worst_idx = global_base + batch_worst_j
+        if batch_worst_nrmse > worst_nrmse:
+            worst_nrmse = batch_worst_nrmse
+            worst_idx = global_base + batch_worst_nrmse_j
 
         global_base += B
 
@@ -718,7 +749,8 @@ test_full_loss = full_loss_sum / max(1, val_samples)
 test_dnrmse = dnrmse_sum / max(1, dnrmse_count)
 
 wandb.log({
-    "worst_l2_loss": worst_loss,
+        "worst_l2_loss": worst_loss,
+    "worst_nrmse": worst_nrmse,
     "worst_traj_idx": worst_idx,
     "test_step_loss": val_step_loss,
     "test_full_loss": test_full_loss,
@@ -728,4 +760,4 @@ wandb.log({
 print(f"val_step_loss: {val_step_loss}")
 print(f"test_full_loss: {test_full_loss}")
 print(f"test dNRMSE: {test_dnrmse}")
-print(f"[TEST] worst trajectory idx = {worst_idx}, worst L2 loss = {worst_loss}")
+print(f"[TEST] worst trajectory idx = {worst_idx}, worst nRMSE = {worst_nrmse}, raw L2 = {worst_loss}")

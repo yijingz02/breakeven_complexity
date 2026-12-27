@@ -58,6 +58,12 @@ parser.add_argument(
     help="Training data size."
 )
 parser.add_argument(
+    "--ntest",
+    type=int,
+    default=1000,
+    help="Number of test trajectories to evaluate.",
+)
+parser.add_argument(
     "--data_path",
     type=str,
     default="../",
@@ -96,6 +102,8 @@ parser.add_argument(
 parser.add_argument("--use_autoregressive", action="store_true", default=False, help="Use autoregressive rollout during training.")
 parser.add_argument("--single_frame_initialization", action="store_true", default=False,
                     help="Initialize the history with repeated copies of its first frame.")
+parser.add_argument("--profiling_warmup_steps", type=int, default=5)
+parser.add_argument("--profiling_measure_steps", type=int, default=5)
 args = parser.parse_args()
 
 import os
@@ -286,7 +294,7 @@ class FNOFactorized2DBlock(nn.Module):
 ################################################################
 
 ntrain = args.ndata
-ntest = 100
+ntest = int(args.ntest)
 noise_std = 0.01
 
 modes = args.modes
@@ -294,7 +302,7 @@ width = args.width
 n_layers = args.n_layers
 
 time_budget = args.budget
-per_step_time = 0.41
+per_step_time = None
 per_data_generation_time = 0.04353754370212555
 per_sample_downsample_time = 0
 
@@ -315,7 +323,7 @@ batch_size = args.batch_size
 inference_batch_size = args.inference_batch_size
 learning_rate = 0.001
 
-scheduler_step = int((train_budget // per_step_time) * 0.1)
+scheduler_step = 1
 scheduler_gamma = 0.5
 
 print(learning_rate, scheduler_step, scheduler_gamma)
@@ -359,7 +367,7 @@ train_loader = load_data(0, min(20000, ntrain))
 cur_data_file_loaded = 0
 print("load train data finished")
 
-val_loader = load_data("val", 100)
+val_loader = load_data("val", ntest)
 print("load val data finished")
 
 t2 = time.time()
@@ -429,7 +437,7 @@ if use_checkpoint:
     ep = ckpt["epoch"]
     cur_total_time = ckpt["train_time"]
 
-# warm-up
+profile_times = []
 for xx, yy in train_loader:
     xx = xx.to(device)
     yy = yy.to(device)
@@ -439,38 +447,37 @@ for xx, yy in train_loader:
 
     B = xx.shape[0]
 
-    for t in range(T_rollout):
+    for profile_idx in range(args.profiling_warmup_steps + args.profiling_measure_steps):
         optimizer.zero_grad(set_to_none=True)
 
-        if t == 0:
-            win = xx[..., :T_in, :]
-        elif t < T_in:
-            win = torch.cat(
-                [xx[..., -T_in + t:, :],  
-                 yy[..., :t, :]],       
-                dim=-2       
-            )
-        else:
-            win = yy[..., t - T_in:t, :]
+        win = xx[..., :T_in, :]
 
         inp = win.squeeze(-1)
 
         if noise_std > 0:
             inp = inp + noise_std * torch.randn_like(inp)
 
-        y = yy[..., t, :]
+        y = yy[..., 0, :]
 
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        t0 = time.perf_counter()
         out = model(inp)['forecast']
         loss = loss_fn(out, y)
 
         loss.backward()
         optimizer.step()
 
-        break
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        if profile_idx >= args.profiling_warmup_steps:
+            profile_times.append(time.perf_counter() - t0)
 
     break
 
-print("warm up finished")
+per_step_time = float(np.mean(profile_times))
+scheduler.step_size = max(1, int((train_budget / per_step_time) * 0.1))
+print(f"profiled per_step_time={per_step_time:.6f}s from {len(profile_times)} measured steps; scheduler_step={scheduler.step_size}")
 
 gc.collect()
 torch.cuda.empty_cache()
@@ -608,6 +615,7 @@ full_loss_sum = 0
 dnrmse_sum = 0.0
 dnrmse_count = 0
 worst_loss = -math.inf
+worst_nrmse = -math.inf
 worst_idx  = -1
 
 global_base = 0
@@ -646,10 +654,15 @@ with torch.no_grad():
         batch_worst_loss, batch_worst_j = torch.max(per_sample, dim=0)
         batch_worst_loss = float(batch_worst_loss.item())
         batch_worst_j = int(batch_worst_j.item())
+        batch_worst_nrmse, batch_worst_nrmse_j = torch.max(dnrmse_batch, dim=0)
+        batch_worst_nrmse = float(batch_worst_nrmse.item())
+        batch_worst_nrmse_j = int(batch_worst_nrmse_j.item())
 
         if batch_worst_loss > worst_loss:
             worst_loss = batch_worst_loss
-            worst_idx = global_base + batch_worst_j
+        if batch_worst_nrmse > worst_nrmse:
+            worst_nrmse = batch_worst_nrmse
+            worst_idx = global_base + batch_worst_nrmse_j
 
         global_base += B
 
@@ -659,6 +672,7 @@ test_dnrmse = dnrmse_sum / max(1, dnrmse_count)
 
 wandb.log({
     "worst_l2_loss": worst_loss,
+    "worst_nrmse": worst_nrmse,
     "worst_traj_idx": worst_idx,
     "test_step_loss": val_step_loss,
     "test_full_loss": test_full_loss,
@@ -668,4 +682,4 @@ wandb.log({
 print(f"val_step_loss: {val_step_loss}")
 print(f"test_full_loss: {test_full_loss}")
 print(f"test dNRMSE: {test_dnrmse}")
-print(f"[TEST] worst trajectory idx = {worst_idx}, worst L2 loss = {worst_loss}")
+print(f"[TEST] worst trajectory idx = {worst_idx}, worst nRMSE = {worst_nrmse}, raw L2 = {worst_loss}")

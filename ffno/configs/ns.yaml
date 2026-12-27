@@ -1,8 +1,7 @@
 # Navier-Stokes example config
 ndata: 1000
-ntest: 100
+ntest: 1000
 budget: 100
-per_step_time: 0.41
 per_data_generation_time: 0.04353754370212555
 reduced_resolution: 1
 reduced_resolution_t: 1

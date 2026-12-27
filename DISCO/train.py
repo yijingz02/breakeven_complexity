@@ -336,6 +336,9 @@ class Trainer:
         self.test_max_batches = int(test_max_batches_cfg) if test_max_batches_cfg is not None else None
         test_max_samples_gs_cfg = getattr(params, 'test_max_samples_grayscott', None)
         self.test_max_samples_grayscott = int(test_max_samples_gs_cfg) if test_max_samples_gs_cfg is not None else None
+        self.inference_timing_warmup_batches = max(
+            0, int(getattr(params, 'inference_timing_warmup_batches', 5) or 0)
+        )
         self._amp_eval_fallback_warned = False
 
         self.iters = 0
@@ -1185,8 +1188,9 @@ class Trainer:
                         if torch.cuda.is_available():
                             torch.cuda.synchronize()
                         infer_elapsed = time.perf_counter() - infer_start
-                        total_inference_wallclock += infer_elapsed
-                        total_inference_samples += float(inp.shape[0])
+                        if batch_idx >= self.inference_timing_warmup_batches:
+                            total_inference_wallclock += infer_elapsed
+                            total_inference_samples += float(inp.shape[0])
                         processed_samples += int(inp.shape[0])
 
                         metric_tar = tar.float()
@@ -1534,10 +1538,11 @@ if __name__ == '__main__':
     parser.add_argument("--per_data_gen_cost", type=float, default=0.0, help='Per-training-trajectory data generation cost in seconds')
     parser.add_argument("--checkpoint_dir", type=str, default=None,
                         help='Directory for checkpoints; defaults under MODEL_STORAGE_ROOT/DISCO and resumes if ckpt.tar exists')
-    parser.add_argument("--timing_warmup_steps", type=int, default=3, help='Number of optimizer warmup steps excluded from budget')
-    parser.add_argument("--timing_avg_steps", type=int, default=3, help='Number of post-warmup optimizer steps (3-5) for avg step time')
+    parser.add_argument("--timing_warmup_steps", type=int, default=5, help='Number of optimizer warmup steps excluded from budget')
+    parser.add_argument("--timing_avg_steps", type=int, default=5, help='Number of post-warmup optimizer steps (3-5) for avg step time')
     parser.add_argument("--test_max_batches", type=int, default=None, help='Optional cap on batches for final test evaluation (None = all)')
     parser.add_argument("--test_max_samples_grayscott", type=int, default=None, help='Optional cap on Gray-Scott test samples (None = all)')
+    parser.add_argument("--inference_timing_warmup_batches", type=int, default=5)
     args = parser.parse_args()
 
     # Config 
@@ -1566,6 +1571,7 @@ if __name__ == '__main__':
     params['timing_avg_steps'] = int(args.timing_avg_steps)
     params['test_max_batches'] = int(args.test_max_batches) if args.test_max_batches is not None else None
     params['test_max_samples_grayscott'] = int(args.test_max_samples_grayscott) if args.test_max_samples_grayscott is not None else (params['test_max_samples_grayscott'] if 'test_max_samples_grayscott' in params else None)
+    params['inference_timing_warmup_batches'] = int(args.inference_timing_warmup_batches)
     params['time_budget'] = float(args.time_budget) if args.time_budget is not None else None
     if params['time_budget'] is not None and params['ntrain'] is not None:
         # ntrain is a trajectory count; each trajectory may expose multiple

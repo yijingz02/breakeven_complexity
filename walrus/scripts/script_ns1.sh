@@ -34,5 +34,5 @@ for NDATA in "${ndatas[@]}"; do
     ++trainer.time_budget_s=$BUDGET \
     ++trainer.Ndata_generated=$NDATA \
     ++trainer.gen_time_s=0.04353754370212555 \
-    ++trainer.save_path=$SAVE_PATH
+    ++trainer.save_path=$SAVE_PATH ++optimizer.weight_decay=0.01
 done

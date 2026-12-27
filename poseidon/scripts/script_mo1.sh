@@ -29,6 +29,7 @@ echo "<-------->"
 
 DATA_PATH="data"
 SAVE_PATH="."
+FINETUNE_FROM="${POSEIDON_FINETUNE_FROM:-camlab-ethz/Poseidon-T}"
 
 BUDGET=1e5
 ndatas=(555 550 544 533 511 466)
@@ -38,9 +39,11 @@ for ndata in "${ndatas[@]}"; do
         --wandb_project_name poseidon_MO \
         --checkpoint_path $SAVE_PATH \
         --data_path $DATA_PATH \
+        --finetune_from "$FINETUNE_FROM" \
+        --replace_embedding_recovery \
         --ndata=$ndata \
         --time_budget=$BUDGET \
         --batch_size=16 \
         --inference_batch_size=16 \
-        --lr=1e-3
+        --lr=1e-4
 done

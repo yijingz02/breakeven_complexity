@@ -29,15 +29,14 @@ run_name: 'bf_train'
 pretrained: False
 max_epochs: 10000
 epoch_size: 100000
-batch_size: 64
-inference_batch_size: 64
+batch_size: 16
+inference_batch_size: 16
 n_past: 5             # Input timesteps
 n_future: 1            # Output timesteps to predict
 accum_grad: 5
 val_cutoff: 10
 optimizer: 'adam'
-# learning_rate: 5e-5
-learning_rate: 1e-3
+learning_rate: 1e-4
 scheduler: 'cosine'
 # weight_decay: 1e-3
 weight_decay: 1e-4

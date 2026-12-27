@@ -44,7 +44,7 @@ weight_decay: 1e-4
 warmup_epochs: 1
 # val_rollout: 40        # Full future horizon for GS (50 total - 10 past)
 val_rollout: 190
-test_max_samples_grayscott: 100
+test_max_samples_grayscott: null
 gnorm: 1.0
 
 unroll_steps_train: 5

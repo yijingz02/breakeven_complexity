@@ -28,7 +28,7 @@ parser.add_argument(
 parser.add_argument(
     "--ndata",
     type=int,
-    default=20000,
+    default=200000,
     help="Number of traj to generate."
 )
 parser.add_argument(

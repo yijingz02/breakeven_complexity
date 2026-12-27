@@ -28,7 +28,7 @@ parser.add_argument(
 parser.add_argument(
     "--ndata",
     type=int,
-    default=20000,
+    default=200000,
     help="Number of traj to generate."
 )
 parser.add_argument(
@@ -65,7 +65,7 @@ parser.add_argument(
     "--L",
     type=float,
     default=2,
-    help="Simulation spatial size. Will be multipled by pi."
+    help="Simulation spatial extent."
 )
 parser.add_argument(
     "--batch_size",
@@ -182,7 +182,7 @@ def spectral_downsample(u, S_new):
 
 ns_stepper = ex.stepper.NavierStokesVorticity(
     num_spatial_dims=2,
-    domain_extent=args.L * jnp.pi,
+    domain_extent=args.L,
     num_points=args.grid,
     dt=args.dt,
 )

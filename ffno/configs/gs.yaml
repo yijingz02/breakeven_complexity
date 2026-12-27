@@ -1,8 +1,7 @@
 # Gray-Scott example config
 ndata: 1000
-ntest: 100
+ntest: 1000
 budget: 100
-per_step_time: 0.17
 per_data_generation_time: 0.47509707514047617
 reduced_resolution: 1
 reduced_resolution_t: 1
@@ -11,7 +10,7 @@ T_in: 10
 T_total: 200
 modes: 16
 width: 64
-n_layers: 16
+n_layers: 24
 batch_size: 100
 inference_batch_size: 100
 single_frame_initialization: false

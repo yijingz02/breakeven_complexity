@@ -1342,7 +1342,7 @@ if __name__ == "__main__":
 
     trainer, train_config = get_trainer(model, config, params, compute_metrics, warmup_steps, train_time_budget, train_dataset)
 
-    eta_step_time = trainer.warmup(n_steps=10, discard_first=3)
+    eta_step_time = trainer.warmup(n_steps=10, discard_first=5)
 
     print(f"Warmed up.")
     print(f"Eta step time: {eta_step_time}")
