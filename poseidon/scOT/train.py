@@ -83,6 +83,24 @@ def dimensionwise_nrmse(
     return torch.sqrt(numerator / denominator).mean(dim=1)
 
 
+def _trajectory_view(dataset, predictions, labels):
+    """Group direct-time test samples back into (trajectory, time, ...) arrays."""
+    samples_per_traj = int(getattr(dataset, "samples_per_traj", 0) or 0)
+    num_trajectories = int(getattr(dataset, "num_trajectories", 0) or 0)
+    if (
+        samples_per_traj <= 1
+        or num_trajectories <= 0
+        or predictions.shape[0] != num_trajectories * samples_per_traj
+        or labels.shape[0] != predictions.shape[0]
+    ):
+        return predictions, labels
+
+    return (
+        predictions.reshape(num_trajectories, samples_per_traj, *predictions.shape[1:]),
+        labels.reshape(num_trajectories, samples_per_traj, *labels.shape[1:]),
+    )
+
+
 MODEL_MAP = {
     "T": {
         "num_heads": [3, 6, 12, 24],
@@ -793,6 +811,8 @@ def compute_test_worst_and_log(
     RANK: int,
     ckpt_dir: str,
     do_plot: bool = True,
+    report_predictions=None,
+    report_labels=None,
 ):
     """
     Given Trainer.predict(...) output, compute:
@@ -804,8 +824,16 @@ def compute_test_worst_and_log(
     if not (RANK == 0 or RANK == -1):
         return
 
-    preds_np  = predictions_obj.predictions
-    labels_np = predictions_obj.label_ids
+    preds_np = (
+        predictions_obj.predictions
+        if report_predictions is None
+        else report_predictions
+    )
+    labels_np = (
+        predictions_obj.label_ids
+        if report_labels is None
+        else report_labels
+    )
 
     if preds_np is None or labels_np is None:
         print(f"[WARN] {prefix}: predictions or labels missing; skipping worst-traj report.")
@@ -1387,6 +1415,14 @@ if __name__ == "__main__":
         if params.move_data is not None:
             test_set_kwargs["move_to_local_scratch"] = params.move_data
             out_test_set_kwargs["move_to_local_scratch"] = params.move_data
+        periodic_direct_time_dataset = any(
+            name in config["dataset"]
+            for name in (
+                "KuramotoSivashinskyMultiFile",
+                "NavierStokesMultiFile",
+                "GrayScottMultiFile",
+            )
+        )
         custom_direct_time_dataset = any(
             name in config["dataset"]
             for name in (
@@ -1424,8 +1460,14 @@ if __name__ == "__main__":
             direct_horizon = final_time_index - input_time_index
             test_set_kwargs = {
                 **test_set_kwargs,
-                "max_num_time_steps": 1,
-                "time_step_size": direct_horizon,
+                # Periodic datasets are evaluated at every future frame from
+                # the same initial condition, rather than only at t_final.
+                "max_num_time_steps": (
+                    direct_horizon
+                    if periodic_direct_time_dataset
+                    else 1
+                ),
+                "time_step_size": 1 if periodic_direct_time_dataset else direct_horizon,
                 "fix_input_to_time_step": input_time_index,
             }
             out_test_set_kwargs = dict(test_set_kwargs)
@@ -1484,8 +1526,13 @@ if __name__ == "__main__":
 
         print(f'\nTotal inference time (with computing loss): {(infer_te - infer_ts) / config["eval_ndata"]}')
 
-        preds = torch.from_numpy(predictions.predictions).float()
-        labels = torch.from_numpy(predictions.label_ids).float()
+        test_predictions, test_labels = _trajectory_view(
+            test_dataset,
+            predictions.predictions,
+            predictions.label_ids,
+        )
+        preds = torch.from_numpy(test_predictions).float()
+        labels = torch.from_numpy(test_labels).float()
 
         lp_loss = LpLoss(size_average=True)
         l2_rel = lp_loss(preds, labels).item()
@@ -1497,6 +1544,8 @@ if __name__ == "__main__":
             RANK=RANK,
             ckpt_dir=train_config.output_dir,
             do_plot=True,
+            report_predictions=test_predictions,
+            report_labels=test_labels,
         )
 
         print("predictions shape:", preds.shape)
@@ -1807,8 +1856,8 @@ if __name__ == "__main__":
 
             tps = time.time()
             create_predictions_plot(
-                predictions.predictions,
-                predictions.label_ids,
+                test_predictions,
+                test_labels,
                 wandb_prefix="test",
             )
             tpe = time.time()

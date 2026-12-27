@@ -394,6 +394,9 @@ class Trainer:
             params.train_datasets, params.batch_size, params.epoch_size, params.train_val_test,
             params.n_past, params.n_future, dist.is_initialized(), params.num_data_workers,
             rank=self.global_rank, split='train', 
+            max_trajectories=(
+                int(params.ntrain) if getattr(params, 'ntrain', None) is not None else None
+            ),
         )
         self.valid_dataset, _, _ = get_data_objects(
             params.valid_datasets, self.inference_batch_size, params.epoch_size, params.train_val_test,
@@ -656,16 +659,30 @@ class Trainer:
         loss_logs = {k: torch.zeros(1, device=self.device) for k in self.params.train_datasets}
         loss_counts = {k: torch.zeros(1, device=self.device) for k in self.params.train_datasets}
         dset_counts = {}
-        epoch_samples_seen = 0
         cycle_compute_time = 0.0
         budget_enabled = hasattr(self.params, 'time_budget') and self.params.time_budget is not None
         self.single_print("--------")
         if hasattr(self.params, 'ntrain') and self.params.ntrain is not None:
-            effective_samples = min(len(self.train_dataset), int(self.params.ntrain))
-            self.single_print('train_loader_size', len(self.train_data_loader), len(self.train_dataset),
-                              'effective_ntrain_samples', effective_samples)
+            if getattr(self.train_dataset, 'trajectory_limited', False):
+                effective_trajectories = min(
+                    int(getattr(self.train_dataset, 'num_trajectories', 0)),
+                    int(self.params.ntrain),
+                )
+                self.single_print(
+                    'train_loader_size', len(self.train_data_loader), len(self.train_dataset),
+                    'effective_ntrain_trajectories', effective_trajectories,
+                )
+            else:
+                # Keep the legacy sample cap for dataset backends that do not
+                # expose a trajectory-level index yet.
+                self.single_print(
+                    'train_loader_size', len(self.train_data_loader), len(self.train_dataset),
+                    'ntrain_fallback_sample_cap', int(self.params.ntrain),
+                )
         else:
             self.single_print('train_loader_size', len(self.train_data_loader), len(self.train_dataset))
+
+        epoch_samples_seen = 0
 
         for batch_idx, batch in enumerate(self.train_data_loader):
             if batch_idx >= self.params.epoch_size:  # certain dataloaders are not restricted in length
@@ -695,17 +712,26 @@ class Trainer:
             dset_name = batch['name'][0]
             state_labels = batch['field_labels'].to(device=self.device)
 
-            if hasattr(self.params, 'ntrain') and self.params.ntrain is not None:
+            if (
+                hasattr(self.params, 'ntrain')
+                and self.params.ntrain is not None
+                and not getattr(self.train_dataset, 'trajectory_limited', False)
+            ):
                 samples_remaining = int(self.params.ntrain) - epoch_samples_seen
                 if samples_remaining <= 0:
                     break
-                per_rank_remaining = max(1, int(math.ceil(samples_remaining / max(1, self.world_size))))
+                per_rank_remaining = max(
+                    1,
+                    int(math.ceil(samples_remaining / max(1, self.world_size))),
+                )
                 if inp.shape[0] > per_rank_remaining:
                     inp = inp[:per_rank_remaining]
                     tar = tar[:per_rank_remaining]
                     state_labels = state_labels[:per_rank_remaining]
+                    if mask is not None:
+                        mask = mask[:per_rank_remaining]
 
-            epoch_samples_seen += inp.shape[0] * max(1, self.world_size)
+                epoch_samples_seen += inp.shape[0] * max(1, self.world_size)
 
             dset_counts[dset_name] = dset_counts.get(dset_name, 0) + 1
             loss_counts[dset_name] += 1
@@ -1500,12 +1526,12 @@ if __name__ == '__main__':
     parser.add_argument("--run_name", type=str, default=None, help='Override run_name from config')
     parser.add_argument("--wandb_project", type=str, default=None, help='WandB project name override')
     parser.add_argument("--time_budget", type=float, default=None, help='Time budget in seconds (placeholder for future use)')
-    parser.add_argument("--ntrain", type=int, default=None, help='Number of training samples to load/use per epoch')
+    parser.add_argument("--ntrain", type=int, default=None, help='Number of training trajectories to use')
     parser.add_argument("--inference_batch_size", type=int, default=None,
                         help='Override the validation and test batch size from the YAML config')
     parser.add_argument("--single_frame_initialization", action=argparse.BooleanOptionalAction,
                         default=None, help='Repeat the first frame to initialize temporal history')
-    parser.add_argument("--per_data_gen_cost", type=float, default=0.0, help='Per-sample data generation cost in seconds')
+    parser.add_argument("--per_data_gen_cost", type=float, default=0.0, help='Per-training-trajectory data generation cost in seconds')
     parser.add_argument("--checkpoint_dir", type=str, default=None,
                         help='Directory for checkpoints; defaults under MODEL_STORAGE_ROOT/DISCO and resumes if ckpt.tar exists')
     parser.add_argument("--timing_warmup_steps", type=int, default=3, help='Number of optimizer warmup steps excluded from budget')
@@ -1542,6 +1568,8 @@ if __name__ == '__main__':
     params['test_max_samples_grayscott'] = int(args.test_max_samples_grayscott) if args.test_max_samples_grayscott is not None else (params['test_max_samples_grayscott'] if 'test_max_samples_grayscott' in params else None)
     params['time_budget'] = float(args.time_budget) if args.time_budget is not None else None
     if params['time_budget'] is not None and params['ntrain'] is not None:
+        # ntrain is a trajectory count; each trajectory may expose multiple
+        # temporal windows to the training sampler.
         adjusted_budget = params['time_budget'] - params['per_data_gen_cost'] * params['ntrain']
         params['time_budget'] = adjusted_budget
 

@@ -562,9 +562,17 @@ class Trainer:
       )
       trainer.discard_budget_steps = _discard_budget_steps_cfg
 
+      # ``time_budget_s`` is the end-to-end budget. Data generation is a
+      # one-time cost, so only the remainder is available to optimization.
+      # Keep the original value for run naming, but use the adjusted value for
+      # every training-budget decision below.
       time_budget_s_for_name = _time_budget_s_cfg
-
-      _time_budget_s_cfg -= float(_data_gen_time) * float(trainer.datacnt)
+      if _time_budget_s_cfg is not None:
+        _time_budget_s_cfg = max(
+          0.0,
+          float(_time_budget_s_cfg)
+          - float(_data_gen_time or 0.0) * float(trainer.datacnt),
+        )
 
       trainer.time_budget_s = _time_budget_s_cfg
       trainer.data_gen_time = _data_gen_time
@@ -648,7 +656,9 @@ class Trainer:
       # ------------------------------------------------------------------ #
       # Infer total steps and rebuild schedule so decay starts after 10%
       # ------------------------------------------------------------------ #
-      time_budget_s = getattr(cfg.train, "time_budget_s", None)
+      # cfg.train.time_budget_s is the pre-data-generation total budget.
+      # Use the adjusted budget for all training decisions.
+      time_budget_s = trainer.time_budget_s
       discard_budget_steps = int(getattr(cfg.train, "discard_budget_steps", 0) or 0)
 
       if cfg.compile:

@@ -768,7 +768,8 @@ class NPYDataset(Dataset):
                               If None, auto-detect from files.
     """
     def __init__(self, path, resolution, in_channels=1, n_steps=1, dt=1, split='train',
-                 train_val_test=None, subname=None, field_suffixes=None):
+                 train_val_test=None, subname=None, field_suffixes=None,
+                 max_trajectories=None):
         super().__init__()
         self.path = path
         self.resolution = resolution if isinstance(resolution, tuple) else tuple(resolution)
@@ -779,6 +780,10 @@ class NPYDataset(Dataset):
         self.train_val_test = train_val_test if train_val_test else (0.8, 0.1, 0.1)
         self.partition = {'train': 0, 'valid': 1, 'test': 2}[split]
         self.field_suffixes = field_suffixes
+        self.max_trajectories = (
+            None if max_trajectories is None else max(0, int(max_trajectories))
+        )
+        self.trajectory_limited = self.max_trajectories is not None
         
         if subname is None:
             self.subname = os.path.basename(path)
@@ -1214,6 +1219,9 @@ class NPYDataset(Dataset):
 
         if self.lazy_mode:
             self.field_names = [f'field_{i}' for i in range(self.in_channels)]
+            if self.max_trajectories is not None:
+                self._sample_map = self._sample_map[:self.max_trajectories]
+            self.num_trajectories = len(self._sample_map)
             n_time = self._n_time
             n_steps_total = self.n_steps + self.dt - 1
             if n_time <= n_steps_total:
@@ -1265,6 +1273,10 @@ class NPYDataset(Dataset):
             
             starts = np.cumsum([0] + sample_per_part.tolist())
             self.data_split = self.data[starts[self.partition]:starts[self.partition+1]]
+
+        if self.max_trajectories is not None:
+            self.data_split = self.data_split[:self.max_trajectories]
+        self.num_trajectories = int(self.data_split.shape[0])
         
         # Calculate valid indices
         n_time = self.data_split.shape[1]
@@ -1402,7 +1414,8 @@ class NPYDataset(Dataset):
 class MixedDataset(Dataset):
     def __init__(
         self, dataset_names=[], n_past=1, n_future=1, dt=1, train_val_test=(.8, .1, .1),
-        split='train', extended_names=False, train_offset=0
+        split='train', extended_names=False, train_offset=0,
+        max_trajectories=None,
     ):
         super().__init__()
         # Global dicts used by Mixed DSET. 
@@ -1418,8 +1431,17 @@ class MixedDataset(Dataset):
         self.sub_dsets = []
         self.offsets = [0]
         self.train_val_test = train_val_test
+        remaining_trajectories = (
+            None if max_trajectories is None else max(0, int(max_trajectories))
+        )
 
         for dset_name, path, include_string, reso in zip(dataset_names, self.path_list, self.include_string, self.reso):
+            if (
+                split == 'train'
+                and remaining_trajectories is not None
+                and remaining_trajectories <= 0
+            ):
+                break
             object_type = 'compNS' if dset_name[:6] == 'compNS' else dset_name
             
             # Custom NPY datasets (group == 'custom_npy')
@@ -1439,7 +1461,12 @@ class MixedDataset(Dataset):
                 n_steps_adjusted = min(n_past + n_future - 1, max_steps - 1)
                 subdset = NPYDataset(
                     path, reso, in_channels=in_channels, n_steps=n_steps_adjusted, dt=dt,
-                    train_val_test=train_val_test, split=split, subname=dset_name
+                    train_val_test=train_val_test, split=split, subname=dset_name,
+                    max_trajectories=(
+                        remaining_trajectories
+                        if split == 'train' and remaining_trajectories is not None
+                        else None
+                    ),
                 )
             elif object_type in PDEBENCH_NAME_TO_OBJECT:  # PDEBench dataset
                 n_steps_adjusted = min(n_past+n_future-1, DATASET_SPECS[dset_name]['n_steps']-1)  # nb of steps in a context (past)
@@ -1465,10 +1492,25 @@ class MixedDataset(Dataset):
             except ValueError:
                 raise ValueError(f'Dataset {path} is empty. Check that n_steps < trajectory_length in file.')
             self.sub_dsets.append(subdset)
+            if remaining_trajectories is not None:
+                remaining_trajectories = max(
+                    0,
+                    remaining_trajectories
+                    - int(getattr(subdset, 'num_trajectories', 0)),
+                )
             self.offsets.append(self.offsets[-1]+len(self.sub_dsets[-1]))
         self.offsets[0] = -1
 
         self.subset_dict = self._build_subset_dict()
+        self.num_trajectories = sum(
+            int(getattr(dset, 'num_trajectories', 0))
+            for dset in self.sub_dsets
+        )
+        self.trajectory_limited = bool(
+            max_trajectories is not None
+            and self.sub_dsets
+            and all(getattr(dset, 'trajectory_limited', False) for dset in self.sub_dsets)
+        )
 
     def get_state_names(self):
         name_list = []
@@ -1683,12 +1725,13 @@ def get_data_objects(
     num_data_workers: int,
     rank: int, 
     split: str,
+    max_trajectories: Optional[int] = None,
 ) -> Tuple:
     
     dataset = MixedDataset(
         dataset_names, n_past=n_past, n_future=n_future, 
         train_val_test=train_val_test, split=split,
-        train_offset=0
+        train_offset=0, max_trajectories=max_trajectories,
     )
 
     sampler = MultisetSampler(  # default: shuffle = True 
